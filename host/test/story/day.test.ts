@@ -147,4 +147,26 @@ describe("the Day View, from the State", () => {
     expect(dayView(heard, undefined, reactions)).toMatchObject({ meanwhile: [{ text: "Lavender says Snape is in a mood.", how: "rumour" }], reaction: "less" });
     expect(dayView(play(state, { kind: "move", text: "I wait." }, meanwhile("Over the Gap.", true))).meanwhile).toEqual([]);
   });
+
+  it("deduplicates Weaver 'on' happenings that overlap an Engagement with the same cast and shared place/event keyword", () => {
+    const dinner: Engagement = {
+      id: "g-dinner",
+      what: "First dinner out together at a quiet cafe in Jayanagar.",
+      at: "Day 5 19:30",
+      place: "A quiet cafe in Jayanagar, Roopesh's choice",
+      who: ["Hermione Granger"],
+      expected: true,
+      every: null,
+      quotes: []
+    };
+    const duplicateOn: On = {
+      id: "o-dinner",
+      at: "Day 5 20:00",
+      place: "The quiet Jayanagar cafe Roopesh suggested, with pickup",
+      what: "Their first dinner out together.",
+      who: ["Hermione Granger"]
+    };
+    const state = atTheDayView({ engagements: [dinner], on: [duplicateOn] });
+    expect(offersOn(state).map(item => item.id)).toEqual(["e-g-dinner-Day51930"]);
+  });
 });

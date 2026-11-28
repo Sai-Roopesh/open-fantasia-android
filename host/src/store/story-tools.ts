@@ -68,6 +68,28 @@ export function storyTools(db: Db, storyId: string, head: string): StoryTool[] {
       description: "Look up a name: who or what it is, and where it was first named in the Story.",
       params: { name: { type: "string", description: "The name, or part of it." } },
       run: args => story.name(text(args.name))
+    },
+    {
+      name: "read_timeline",
+      description: "Read a compact timeline of the Story on this Path: every Scene's time span, place, cast and summary, plus Landmarks, upcoming Engagements, and recent off-screen happenings. Prefer this before paging through raw scenes.",
+      params: {},
+      run: () => story.timeline()
+    },
+    {
+      name: "read_scene_beats",
+      description: "Read a compact beat-by-beat index of a Scene (passage labels P1.., clock/location changes, entrances/exits, and short previews of each Move and Reply) without dumping full prose.",
+      params: {
+        number: { type: "integer", description: "The Scene's number." }
+      },
+      run: args => story.sceneBeats(whole(args.number))
+    },
+    {
+      name: "read_truth",
+      description: "Read kept open (and recently ended) truths with their ids, terms, deadlines, and who knows each. Optionally filter by kind (agreement, promise, debt, threat, secret, status).",
+      params: {
+        kind: { type: "string", description: "Optional truth kind filter: agreement, promise, debt, threat, secret, or status.", optional: true }
+      },
+      run: args => story.truths(text(args.kind))
     }
   ];
 }
@@ -318,6 +340,102 @@ class StoryAt {
     return { answer: bounded(found.slice(0, 8).join("\n")), line: `looked up the name ${quoted(asked)}` };
   }
 
+  timeline(): { answer: string; line: string } {
+    const state = this.state();
+    const scenes = this.scenes();
+    const out: string[] = [`Now: ${this.when(state.clock)}.`];
+    if (scenes.length) {
+      out.push("", "Scenes played:");
+      for (const scene of scenes) {
+        const chronicle = scene.entries.findLast(e => e.payload.kind === "chronicle");
+        const closed = scene.entries.findLast(e => e.payload.kind === "scene_closed");
+        const lastNote = scene.entries.findLast(e => e.payload.kind === "beat_note");
+        const endAt = lastNote?.payload.kind === "beat_note" ? lastNote.payload.clock : scene.at;
+        const places = [...new Set([scene.place, ...scene.entries.flatMap(e => (e.payload.kind === "beat_note" && e.payload.place ? [e.payload.place] : []))])];
+        const summary = chronicle?.payload.kind === "chronicle" ? chronicle.payload.summary : closed ? "(ended, not yet recorded)" : "(open now)";
+        const span = endAt !== scene.at ? `${this.when(scene.at)} -> ${this.when(endAt)}` : this.when(scene.at);
+        out.push(`- Scene ${scene.number}, ${quoted(scene.title)} (${span}; ${places.join(" -> ")}): ${summary}`);
+      }
+    }
+    if (state.landmarks.length) {
+      out.push("", "Landmarks:");
+      for (const lm of state.landmarks) out.push(`- ${lm.name} (${this.when(lm.at)}): ${snippet(lm.what, 140)}`);
+    }
+    if (state.calendar.length) {
+      out.push("", "Engagements:");
+      for (const eng of state.calendar) out.push(`- ${this.when(eng.at)}${eng.every === "week" ? " (weekly)" : ""}, ${eng.place}: ${eng.what}${eng.who.length ? ` [with ${eng.who.join(", ")}]` : ""}`);
+    }
+    const offscreen = state.facts.filter(f => f.source === "world");
+    if (offscreen.length) {
+      out.push("", "Recent off-screen happenings:", ...newest(offscreen.map(f => `- ${this.when(f.at)}${f.where ? `, ${f.where}` : ""}: ${f.what} [known to: ${f.knownTo.join(", ") || "nobody"}]`), 10));
+    }
+    return { answer: bounded(out.join("\n")), line: "read the Story's timeline" };
+  }
+
+  sceneBeats(number: number): { answer: string; line: string } {
+    const scenes = this.scenes();
+    const scene = scenes.find(item => item.number === number);
+    if (!scene) {
+      return {
+        answer: scenes.length ? `There is no Scene ${number} on this Path; Scenes 1 to ${scenes.at(-1)?.number ?? 1} have been played.` : "No Scene has been played yet.",
+        line: `read Scene ${number}'s beats: there is none`
+      };
+    }
+    const pc = this.state().playerCharacter;
+    const lines: string[] = [`Scene ${scene.number}, ${quoted(scene.title)}: ${scene.place}, ${this.when(scene.at)}.${scene.who.length ? ` Opening cast: ${scene.who.join(", ")}.` : ""}`];
+    let p = 0;
+    let lastPlace = scene.place;
+    let lastClock = scene.at;
+    for (const entry of scene.entries) {
+      const payload = entry.payload;
+      if (payload.kind === "scene_opened" && payload.prose) {
+        p++;
+        lines.push(`- P${p} [opening]: ${snippet(payload.prose, 180)}`);
+      } else if (payload.kind === "move") {
+        const clean = splitMoveNote(payload.text).move;
+        if (clean) {
+          p++;
+          lines.push(`- P${p} [${pc}]: ${snippet(clean, 160)}`);
+        }
+      } else if (payload.kind === "beat_note") {
+        const tags: string[] = [];
+        if (payload.clock !== lastClock) {
+          tags.push(`time=${this.when(payload.clock)}`);
+          lastClock = payload.clock;
+        }
+        if (payload.place && payload.place !== lastPlace) {
+          tags.push(`place=${payload.place}`);
+          lastPlace = payload.place;
+        }
+        if (payload.goes.length) tags.push(`left=${payload.goes.join(", ")}`);
+        if (tags.length) lines.push(`  (${tags.join("; ")})`);
+      } else if (payload.kind === "reply") {
+        p++;
+        lines.push(`- P${p} [reply]: ${snippet(payload.text, 190)}`);
+      } else if (payload.kind === "chronicle" && payload.scene === number) {
+        lines.push("", `Record: ${payload.paragraph}`);
+      }
+    }
+    return { answer: bounded(lines.join("\n"), PART), line: `read Scene ${scene.number}'s beats` };
+  }
+
+  truths(kind: string): { answer: string; line: string } {
+    const all = Object.values(this.state().truth.truths).sort(byOpening);
+    const filter = kind.toLocaleLowerCase();
+    const validKinds = new Set(["agreement", "promise", "debt", "threat", "secret", "status"]);
+    const matching = filter && validKinds.has(filter) ? all.filter(t => t.kind === filter) : all;
+    const line = filter && validKinds.has(filter) ? `read ${filter} truths` : "read kept truths";
+    if (matching.length === 0) return { answer: filter ? `No kept ${filter} truths yet.` : "No kept truths yet.", line };
+    const openItems = matching.filter(t => t.closed === null).map(t => `- [${t.id}] ${truthLine(t)}`);
+    const endedItems = matching.filter(t => t.closed !== null).slice(-6).map(t => `- [${t.id}] ${truthLine(t)}`);
+    const out = [
+      ...(openItems.length ? ["Open truths:", ...openItems] : []),
+      ...(openItems.length && endedItems.length ? [""] : []),
+      ...(endedItems.length ? ["Recently ended truths:", ...endedItems] : [])
+    ];
+    return { answer: bounded(out.join("\n")), line };
+  }
+
   /** Brings the search index up to the Story's newest entry. */
   private index(): void {
     this.db.exec(`
@@ -391,6 +509,11 @@ function truthLine(item: Truth): string {
   const due = item.due ? ` Due ${item.due}.` : "";
   const known = item.kind === "secret" && item.knownTo.length ? ` Known to ${item.knownTo.join(", ")}.` : "";
   return `${kind}, ${held(item)}: ${item.what}${terms}${due}${known}${from(item.sources)}`;
+}
+
+function snippet(value: string, max: number): string {
+  const flat = value.replace(/\s+/g, " ").trim();
+  return flat.length <= max ? flat : `${flat.slice(0, max - 1).replace(/\s+\S*$/, "")}…`;
 }
 
 /** Paragraphs gathered into parts of at most [size], a paragraph longer than that split at a sentence. */

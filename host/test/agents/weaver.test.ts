@@ -491,4 +491,37 @@ describe("rest after a peak (openspec long-run: Rest is deliberate)", () => {
     expect(pick).toMatchObject({ pick: true, scene: "s1.1", at: "Day 6 08:00", place: "The Great Hall", what: "Breakfast, late, with nothing to do after." });
     expect(rest.map(item => item.place)).toEqual(["The Three Broomsticks"]);
   });
+
+  it("preserves rich on-screen Chronicler truth.people snapshots when Weaver writes a brief off-screen delta", () => {
+    const story = ended();
+    const onScreen: PersonNow = {
+      who: "Hermione Granger",
+      now: "Admitted she heard him crying, set clear library boundaries, and agreed to meet Saturday.",
+      feelings: [{ about: "Roopesh Gantasala", feels: "Guarded, noticing every small kindness." }],
+      wants: "Time to decide on her own terms.",
+      hides: "How closely she listened.",
+      scene: 1,
+      sources: [{ entry: "e1", text: "I was awake." }]
+    };
+    story.chronicle({ truth: { ...emptyUpdate(), now: [onScreen] } });
+    const checked = checkWeave(ask(story), answer({
+      truth: truth({
+        people: [{
+          who: "Hermione Granger",
+          now: "Read Ron's short note after class and left it unanswered.",
+          feelings: [],
+          wants: "",
+          hides: ""
+        }]
+      })
+    }));
+    expect(checked.ok).toBe(true);
+    if (!checked.ok) return;
+    const merged = checked.value.truth.now[0]!;
+    expect(merged.now).toContain("Admitted she heard him crying");
+    expect(merged.now).toContain("Off-screen lately: Read Ron's short note after class and left it unanswered.");
+    expect(merged.wants).toBe("Time to decide on her own terms.");
+    expect(merged.hides).toBe("How closely she listened.");
+    expect(merged.sources).toEqual(onScreen.sources);
+  });
 });

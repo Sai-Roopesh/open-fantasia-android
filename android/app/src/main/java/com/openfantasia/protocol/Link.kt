@@ -310,6 +310,13 @@ data class SceneView (
      */
     val previously: Previously? = null,
 
+    /**
+     * How long Replies should run on this Path (short, medium, full); optional for
+     * compatibility with older caches.
+     */
+    @SerialName("reply_length")
+    val replyLength: Length? = null,
+
     val scene: SceneCard,
 
     /**

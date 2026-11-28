@@ -325,8 +325,45 @@ class FantasiaModel(private val link: FantasiaLink, private val previouslyStore:
     fun openStoryEditor(target: StoryEdit) { mutable.update { it.copy(storyEditing = StoryEditing(target)) } }
     fun closeStoryEditor() { mutable.update { it.copy(storyEditing = null) } }
 
-    /** The reply length, sent as soon as a chip is tapped. */
-    fun setReplyLength(length: Length) = storyChange(inSheet = false) { link.setReplyLength(it.storyID, ReplyLengthRequest(after = it.headEntryID, length = length)) }
+    /** The reply length, sent as soon as a segment is tapped from either the chat bar or The Story screen. */
+    fun setReplyLength(length: Length) {
+        val state = mutable.value
+        val scene = state.scene ?: return
+        if (!state.canChangePath || scene.replyLength == length) return
+        val previousLength = scene.replyLength
+        mutable.update {
+            it.copy(
+                sending = true,
+                problem = null,
+                scene = it.scene?.copy(replyLength = length),
+                story = it.story?.copy(replyLength = length)
+            )
+        }
+        viewModelScope.launch {
+            try {
+                val updated = link.setReplyLength(scene.storyID, ReplyLengthRequest(after = scene.headEntryID, length = length))
+                mutable.update {
+                    it.copy(
+                        scene = it.scene?.copy(headEntryID = updated.headEntryID, replyLength = updated.replyLength),
+                        story = if (it.showingStory) updated else it.story
+                    )
+                }
+                afterEdit(scene.storyID)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                mutable.update {
+                    it.copy(
+                        scene = it.scene?.copy(replyLength = previousLength),
+                        story = previousLength?.let { prev -> it.story?.copy(replyLength = prev) } ?: it.story
+                    )
+                }
+                showProblem(e)
+            } finally {
+                mutable.update { it.copy(sending = false) }
+            }
+        }
+    }
     fun savePremise(premise: String) = storyChange { link.setPremise(it.storyID, PremiseRequest(after = it.headEntryID, premise = premise)) }
     fun saveStyle(style: String) = storyChange { link.setStyle(it.storyID, StyleRequest(after = it.headEntryID, style = style)) }
     fun saveWorld(summary: String, history: String) = storyChange { link.setWorld(it.storyID, WorldRequest(after = it.headEntryID, summary = summary, history = history)) }

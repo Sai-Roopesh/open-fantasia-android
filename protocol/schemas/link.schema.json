@@ -437,6 +437,15 @@
         },
         "brief": {
           "$ref": "#/$defs/Brief"
+        },
+        "reply_length": {
+          "description": "How long Replies should run on this Path (short, medium, full); optional for compatibility with older caches.",
+          "type": "string",
+          "enum": [
+            "short",
+            "medium",
+            "full"
+          ]
         }
       }
     },

@@ -64,8 +64,8 @@ interface Raw {
 const KEEP_WORDS = { known: 60, standing: 60, turn: 37 } as const;
 
 /**
- * Finds [quote] in [source] as the same words, whatever the quote marks and spacing, and returns the source's own
- * words for it, or null: a Moment is kept in its original words (openspec living-world).
+ * Finds [quote] in [source] as the same words, whatever the quote marks, dashes, or spacing, and returns the source's
+ * own words for it, or null: a Moment is kept in its original words (openspec living-world).
  */
 function findWords(source: string, quote: string): string | null {
   const plain = (value: string) => {
@@ -75,6 +75,7 @@ function findWords(source: string, quote: string): string | null {
       let char = value[index] ?? "";
       if (char === "‘" || char === "’") char = "'";
       if (char === "“" || char === "”") char = "\"";
+      if (char === "—" || char === "–") char = "-";
       if (/\s/.test(char)) {
         if (out.endsWith(" ") || out.length === 0) continue;
         char = " ";
@@ -85,13 +86,25 @@ function findWords(source: string, quote: string): string | null {
     return { out, at };
   };
   const from = plain(source);
-  const wanted = plain(quote.trim()).out.trim();
-  if (!wanted) return null;
-  const start = from.out.indexOf(wanted);
-  if (start < 0) return null;
-  const first = from.at[start] ?? 0;
-  const last = from.at[start + wanted.length - 1] ?? first;
-  return source.slice(first, last + 1);
+  const matchIn = (needle: string): string | null => {
+    const wanted = plain(needle.trim()).out.trim();
+    if (!wanted) return null;
+    const start = from.out.indexOf(wanted);
+    if (start < 0) return null;
+    const first = from.at[start] ?? 0;
+    const last = from.at[start + wanted.length - 1] ?? first;
+    return source.slice(first, last + 1);
+  };
+  const cleaned = quote.trim().replace(/^(?:\.\.\.|…)\s*/, "").replace(/\s*(?:\.\.\.|…)$/, "");
+  const direct = matchIn(cleaned);
+  if (direct !== null) return direct;
+  // If a model used an interior ellipsis ("first half ... second half"), salvage the longest verbatim segment (>=20 chars).
+  const parts = cleaned.split(/\s*(?:\.\.\.|…)\s*/).map(part => part.trim()).filter(part => part.length >= 20).sort((a, b) => b.length - a.length);
+  for (const part of parts) {
+    const found = matchIn(part);
+    if (found !== null) return found;
+  }
+  return null;
 }
 
 /** The Scene's Moves and Replies, labelled P1 … for quoting (stripping inline OOC / director notes from Moves). */
@@ -182,10 +195,24 @@ export function checkChronicle(ask: ChronicleAsk, moments: Fact[], answer: unkno
   const pc = state.playerCharacter;
   const pcNames = playerNames({ name: pc, aliases: state.people[pc]?.aliases ?? [] }, Object.values(state.people));
   const quotesOf = (where: string, quotes: { entry: string; text: string }[]): Quote[] => quotes.flatMap(quote => {
-    const item = items.find(passage => passage.label === quote.entry);
-    const words = item ? findWords(item.text, quote.text) : null;
-    if (!item || words === null) return (dropped.push(`${where}: "${quote.text.slice(0, 40)}" is not in ${quote.entry}`), []);
-    return [{ entry: item.entry.id, text: words }];
+    const targetIndex = items.findIndex(passage => passage.label === quote.entry);
+    const item = targetIndex >= 0 ? items[targetIndex] : undefined;
+    const direct = item ? findWords(item.text, quote.text) : null;
+    if (item && direct !== null) return [{ entry: item.entry.id, text: direct }];
+    // When the cited passage label exists in this Scene but the model swapped indices (e.g. P24 vs P34),
+    // search other passages in this same Scene (closest first) before dropping a verbatim quote.
+    if (item) {
+      const candidates = items
+        .map((passage, index) => ({ passage, distance: Math.abs(index - targetIndex) }))
+        .filter(({ distance }) => distance > 0)
+        .sort((left, right) => left.distance - right.distance);
+      for (const { passage } of candidates) {
+        const salvaged = findWords(passage.text, quote.text);
+        if (salvaged !== null) return [{ entry: passage.entry.id, text: salvaged }];
+      }
+    }
+    dropped.push(`${where}: "${quote.text.slice(0, 40)}" is not in ${quote.entry}`);
+    return [];
   });
   const named = namer(state, dropped, "people");
   const sceneStart = parseStoryTime(state.scene?.at ?? state.clock);
@@ -223,11 +250,30 @@ export function checkChronicle(ask: ChronicleAsk, moments: Fact[], answer: unkno
     return true;
   };
   const known = raw.known.flatMap(line => named([line.who]).flatMap(who => (tooLong(`known: the line for ${who}`, line.now, KEEP_WORDS.known, "forty-five") ? [] : [{ who, now: line.now.trim() }])));
-  const bonds = raw.bonds.flatMap(line => named([line.who]).flatMap(who => (
+  const explicitBonds = raw.bonds.flatMap(line => named([line.who]).flatMap(who => (
     tooLong(`bonds: where things stand with ${who}`, line.standing, KEEP_WORDS.standing, "forty") || tooLong(`bonds: the turn with ${who}`, line.turn, KEEP_WORDS.turn, "twenty-five")
       ? [] : [{ who, standing: line.standing.trim(), turn: line.turn.trim() }])));
   const truth = checkTruth(state, raw.truth, { scene: state.scene?.number ?? 0, quotes: quotesOf, dropped });
+  // Auto-project player pairs from `truth.between` into `bonds` when Chronicler did not duplicate them in `bonds`.
+  const bonded = new Set(explicitBonds.map(bond => bond.who));
+  const projectedBonds = truth.between.flatMap(change => {
+    if (!change.people.includes(pc)) return [];
+    const other = change.people.find(name => name !== pc);
+    if (!other || bonded.has(other) || !state.people[other]) return [];
+    const standing = trimWords(change.stands ?? state.bonds[other]?.standing ?? "", 40);
+    const turn = trimWords(change.turn?.text ?? "", 25);
+    if (!standing || !turn) return [];
+    bonded.add(other);
+    return [{ who: other, standing, turn }];
+  });
+  const bonds = [...explicitBonds, ...projectedBonds];
   return { ok: true, dropped, value: { summary: raw.summary.trim(), paragraph: raw.paragraph.trim(), moments: recorded, told, known, bonds, engagements, changed, truth } };
+}
+
+function trimWords(value: string, max: number): string {
+  const words = value.trim().split(/\s+/).filter(Boolean);
+  if (words.length <= max) return words.join(" ");
+  return `${words.slice(0, max - 1).join(" ")}…`;
 }
 
 /** What the Chronicler may look up: the Story as it stood when the Scene closed. */

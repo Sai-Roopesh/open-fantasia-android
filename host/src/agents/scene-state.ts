@@ -6,10 +6,10 @@ import { addMinutes, minutesOf, parseAnyTime, parseStoryTime } from "../time.js"
 import { namer } from "./format.js";
 
 /**
- * How long a Scene is carried before the Chronicler records it incrementally: eighteen exchanges (or approaching the
- * Scene layer's token budget), so long open scenes keep `truth`, bonds, moments, and `world` state alive.
+ * How long a Scene is carried before the Chronicler records it incrementally: twenty-four exchanges (or approaching the
+ * Scene layer's token budget), so multi-day scenes keep their KV cache warm while still updating `truth` and `world`.
  */
-export const LONG_SCENE = { exchanges: 18, tokens: LIMITS.layers.scene - 2_000 } as const;
+export const LONG_SCENE = { exchanges: 24, tokens: LIMITS.layers.scene - 2_000 } as const;
 
 export interface ComposerAsk {
   state: State;

@@ -52,10 +52,29 @@ export function waitingNotes(beside: Beside): SteeringNote[] {
   return beside.notes.filter(note => note.active !== false && note.requiresPlan !== false && note.answeredBy === null);
 }
 
+/**
+ * Matches a Story Landmark named in an Act's `buildsTo` string: exact match first, then whole-phrase prefix or
+ * word-boundary mention (so an Act whose `buildsTo` says "The muhurtam, Sunday, November 29…" still resolves to
+ * the Landmark "The muhurtam" instead of permanently stranding the Story in Act 1).
+ */
+function matchingLandmark(landmarks: State["landmarks"], buildsTo: string) {
+  const clean = buildsTo.trim().toLocaleLowerCase();
+  if (!clean) return undefined;
+  const exact = landmarks.find(item => item.name.trim().toLocaleLowerCase() === clean);
+  if (exact) return exact;
+  const boundary = (needle: string) => new RegExp(`(?:^|[^\\p{L}\\p{N}])${needle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?:$|[^\\p{L}\\p{N}])`, "u");
+  // Longest landmark name first so a specific name wins over a shorter prefix.
+  const sorted = [...landmarks].sort((a, b) => b.name.length - a.name.length);
+  return sorted.find(item => {
+    const name = item.name.trim().toLocaleLowerCase();
+    return name.length >= 4 && boundary(name).test(clean);
+  });
+}
+
 /** The current Act, when it builds to a Landmark that has passed: it has ended, and the next is planned in detail. */
 export function endedAct(state: State): Act | null {
   const act = currentAct(state.outline);
-  const landmark = act ? state.landmarks.find(item => item.name.toLocaleLowerCase() === act.buildsTo.trim().toLocaleLowerCase()) : undefined;
+  const landmark = act ? matchingLandmark(state.landmarks, act.buildsTo) : undefined;
   const at = landmark ? parseStoryTime(landmark.at) : null;
   const now = parseStoryTime(state.clock);
   return act && at && now && minutesOf(at) <= minutesOf(now) ? act : null;
@@ -263,7 +282,7 @@ export function checkOutline(state: State, beside: Beside, ask: OutlineAsk, answ
   const raw = format.value;
   const dropped: string[] = [];
   const before = state.outline;
-  const landmark = (name: string) => state.landmarks.find(item => item.name.toLocaleLowerCase() === name.trim().toLocaleLowerCase())?.name ?? name.trim();
+  const landmark = (name: string) => matchingLandmark(state.landmarks, name)?.name ?? name.trim();
   // A deep re-plan writes the Acts it changes: those it leaves out stay as they were (design decision 2).
   const kept = before && ask.why !== "start" ? before.acts.map(rawAct) : [];
   const acts = [...new Map([...kept, ...raw.acts.map(act => ({ ...act }))].map(act => [act.number, act])).values()].sort((left, right) => left.number - right.number);

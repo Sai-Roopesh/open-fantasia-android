@@ -154,11 +154,17 @@ describe("long-run › Style is the player's own words", () => {
     const { mac, engine, storyId, head, play, models } = playable({ ...storyFile(), reply_length: "full" });
     await play("I sit at the other end of the sofa.");
     const before = head();
-    expect(models.actor.requests.at(-1)!.system).toContain(REPLY_LENGTH_GUIDE.full);
+    const firstReq = models.actor.requests.at(-1)!;
+    expect(firstReq.conversation!.at(-1)!.text).toContain(REPLY_LENGTH_GUIDE.full);
+    expect(firstReq.verbosity).toBe("high");
     engine.setReplyLength(storyId, "short", head(), "length");
     await play("I ask what she is reading.");
-    expect(models.actor.requests.at(-1)!.system).toContain(REPLY_LENGTH_GUIDE.short);
-    expect(models.actor.requests.at(-1)!.system).not.toContain(REPLY_LENGTH_GUIDE.full);
+    const secondReq = models.actor.requests.at(-1)!;
+    // Reply length changes emit cleanly on the active turn without mutating Layer 1 (`system`), preserving KV cache.
+    expect(secondReq.system).toBe(firstReq.system);
+    expect(secondReq.verbosity).toBe("low");
+    expect(secondReq.conversation!.at(-1)!.text).toContain(REPLY_LENGTH_GUIDE.short);
+    expect(secondReq.conversation!.at(-1)!.text).not.toContain(REPLY_LENGTH_GUIDE.full);
     expect(mac.states.at(before).replyLength).toBe("full");
   });
 });

@@ -88,6 +88,30 @@ export interface Offer {
   every: "week" | null;
 }
 
+const STOP_WORDS = new Set(["with", "from", "that", "this", "their", "there", "where", "when", "what", "will", "have", "about", "into", "onto", "after", "before", "choice", "suggested", "quiet", "first", "next", "same", "together", "around", "near", "house", "home", "room", "place"]);
+
+function keywords(text: string): Set<string> {
+  return new Set(
+    (text.toLocaleLowerCase().match(/[\p{L}\p{N}]{4,}/gu) ?? []).filter(word => !STOP_WORDS.has(word))
+  );
+}
+
+/** Whether two Day View offers within an hour describe the same happening (matching place, or identical cast + shared place/event keyword). */
+function sameHappening(left: Offer, right: Offer): boolean {
+  if (Math.abs(minutesAt(left.at) - minutesAt(right.at)) > SAME_TIME_MINUTES) return false;
+  if (samePlace(left.place, right.place)) return true;
+  if (left.who.length === 0 || left.who.length !== right.who.length) return false;
+  const leftWho = [...left.who].sort();
+  const rightWho = [...right.who].sort();
+  if (!leftWho.every((name, idx) => name === rightWho[idx])) return false;
+  const leftKeys = keywords(`${left.place} ${left.what}`);
+  const rightKeys = keywords(`${right.place} ${right.what}`);
+  for (const key of leftKeys) {
+    if (rightKeys.has(key)) return true;
+  }
+  return false;
+}
+
 /**
  * What is on (one-truth design decision 7): the Story's pick, which is the plan's next Scene that matters, in the
  * Director's words; his Engagements; and what the World has on. Something at an Engagement's place within the hour is
@@ -108,9 +132,10 @@ export function offersOn(state: State): Offer[] {
   ];
   const kept: Offer[] = [];
   for (const offer of others) {
-    const at = engagements.findIndex(on => samePlace(on.place, offer.place) && Math.abs(minutesAt(on.at) - minutesAt(offer.at)) <= SAME_TIME_MINUTES);
+    const at = engagements.findIndex(on => sameHappening(on, offer));
     const card = engagements[at];
     if (!card) {
+      if (!offer.pick && kept.some(existing => sameHappening(existing, offer))) continue;
       kept.push(offer);
       continue;
     }

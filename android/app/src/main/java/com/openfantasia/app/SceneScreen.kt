@@ -13,8 +13,11 @@ import androidx.compose.foundation.border
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.lazy.*
 import androidx.compose.material3.*
@@ -22,8 +25,10 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.*
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -332,26 +337,48 @@ class SceneScrollState(val list: LazyListState) {
     HorizontalDivider(color = FantasiaHeaderLine)
 }
 
-@Composable internal fun SceneControls(scene: SceneView, enabled: Boolean, endScene: () -> Unit, linger: (Boolean) -> Unit) {
+@Composable internal fun SceneControls(
+    scene: SceneView,
+    enabled: Boolean,
+    endScene: () -> Unit,
+    linger: (Boolean) -> Unit,
+    setReplyLength: (Length) -> Unit = {}
+) {
     val active = enabled && !scene.replyComing && scene.turn.kind == TurnStateKind.Idle && scene.dayView == null
     var confirming by rememberSaveable(scene.storyID) { mutableStateOf(false) }
     CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.height(36.dp).toggleable(value = scene.linger, enabled = active, role = Role.Checkbox, onValueChange = linger)
-                .semantics { contentDescription = "Linger" }, contentAlignment = Alignment.Center) {
-                Surface(shape = FantasiaShapes.round, color = if (scene.linger) FantasiaAccent else FantasiaBackground,
-                    border = BorderStroke(1.dp, if (scene.linger) FantasiaAccent else if (active) FantasiaStrongLine else FantasiaLine)) {
-                    Row(Modifier.height(36.dp).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        val color = if (!active) FantasiaDisabled else if (scene.linger) MaterialTheme.colorScheme.onPrimary else FantasiaSecondary
-                        FantasiaIcon(FantasiaIconKind.Linger, Modifier.size(15.dp), color)
-                        Text("Linger", style = FantasiaType.meta, color = color)
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                Modifier.weight(1f, fill = false).horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(Modifier.height(36.dp).toggleable(value = scene.linger, enabled = active, role = Role.Checkbox, onValueChange = linger)
+                    .semantics { contentDescription = "Linger" }, contentAlignment = Alignment.Center) {
+                    Surface(shape = FantasiaShapes.round, color = if (scene.linger) FantasiaAccent else FantasiaBackground,
+                        border = BorderStroke(1.dp, if (scene.linger) FantasiaAccent else if (active) FantasiaStrongLine else FantasiaLine)) {
+                        Row(Modifier.height(36.dp).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            val color = if (!active) FantasiaDisabled else if (scene.linger) MaterialTheme.colorScheme.onPrimary else FantasiaSecondary
+                            FantasiaIcon(FantasiaIconKind.Linger, Modifier.size(15.dp), color)
+                            Text("Linger", style = FantasiaType.meta, color = color)
+                        }
                     }
                 }
+                OutlinedButton(onClick = { confirming = true }, enabled = active, modifier = Modifier.height(36.dp), shape = FantasiaShapes.round,
+                    border = BorderStroke(1.dp, if (active) FantasiaStrongLine else FantasiaLine), contentPadding = PaddingValues(horizontal = 12.dp)) {
+                    Text("End scene", style = FantasiaType.meta, color = if (active) FantasiaSecondary else FantasiaDisabled)
+                }
             }
-            OutlinedButton(onClick = { confirming = true }, enabled = active, modifier = Modifier.height(36.dp), shape = FantasiaShapes.round,
-                border = BorderStroke(1.dp, if (active) FantasiaStrongLine else FantasiaLine), contentPadding = PaddingValues(horizontal = 14.dp)) {
-                Text("End scene", style = FantasiaType.meta, color = if (active) FantasiaSecondary else FantasiaDisabled)
-            }
+            ReplyLengthSegmentedPill(
+                length = scene.replyLength ?: Length.Full,
+                enabled = active,
+                choose = setReplyLength,
+                modifier = Modifier.padding(start = 8.dp)
+            )
         }
     }
     // End scene asks first, so a stray tap closes nothing; Keep playing sends nothing to the Mac (EndScene.dc.html).
@@ -366,6 +393,61 @@ class SceneScrollState(val list: LazyListState) {
                     contentPadding = PaddingValues(horizontal = 20.dp)) { Text("Keep playing", style = FantasiaType.plain, color = FantasiaSecondary) }
                 Button(onClick = { confirming = false; endScene() }, enabled = active, modifier = Modifier.height(48.dp).testTag("confirm-end-scene"),
                     shape = FantasiaShapes.round, contentPadding = PaddingValues(horizontal = 24.dp)) { Text("End scene", style = FantasiaType.button) }
+            }
+        }
+    }
+}
+
+/**
+ * Compact 3-segment reply-length pill (`Short | Med | Full`) placed directly in the composer dock so the player can
+ * switch reply length turn by turn without leaving the chat screen or busting the host's KV cache.
+ */
+@Composable internal fun ReplyLengthSegmentedPill(
+    length: Length,
+    enabled: Boolean,
+    choose: (Length) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val options = listOf(
+        Triple(Length.LengthShort, "Short", "reply-length-short"),
+        Triple(Length.Medium, "Med", "reply-length-medium"),
+        Triple(Length.Full, "Full", "reply-length-full")
+    )
+    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp) {
+        Surface(
+            modifier = modifier.height(36.dp).semantics { contentDescription = "Reply length" },
+            shape = FantasiaShapes.round,
+            color = FantasiaRaised,
+            border = BorderStroke(1.dp, if (enabled) FantasiaStrongLine else FantasiaLine)
+        ) {
+            Row(
+                Modifier.selectableGroup().padding(2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                for ((value, label, tag) in options) {
+                    val selected = value == length
+                    Box(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .clip(FantasiaShapes.round)
+                            .background(if (selected) (if (enabled) FantasiaAccent else FantasiaLine) else Color.Transparent)
+                            .testTag(tag)
+                            .selectable(selected = selected, enabled = enabled && !selected, role = Role.RadioButton) { choose(value) }
+                            .padding(horizontal = 10.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            label,
+                            style = FantasiaType.small.copy(fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium),
+                            color = when {
+                                !enabled -> FantasiaDisabled
+                                selected -> Color.White
+                                else -> FantasiaSecondary
+                            }
+                        )
+                    }
+                }
             }
         }
     }

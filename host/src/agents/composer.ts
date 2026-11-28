@@ -99,6 +99,23 @@ export function sceneDeltaPart(state: State, scene: Entry[]): string | null {
 }
 
 /**
+ * Emits `<reply_length>` on the active Move turn ONLY on Turn 1 (or opening from Day View) or when `reply_length`
+ * changed since the last Reply — keeping Layer 1 (`system`) 100% immutable so mid-Scene toggles from the chat bar
+ * cause zero KV-cache invalidation.
+ */
+export function replyLengthPart(state: State, scene: Entry[]): string | null {
+  const opening = openingOf(state);
+  if (opening === "day_view") return section("reply_length", REPLY_LENGTH_GUIDE[state.replyLength]);
+  const lastReplyAt = scene.findLastIndex(entry => entry.payload.kind === "reply");
+  if (lastReplyAt < 0) return section("reply_length", REPLY_LENGTH_GUIDE[state.replyLength]);
+  const sinceReply = scene.slice(lastReplyAt + 1);
+  if (sinceReply.some(entry => entry.payload.kind === "reply_length_set")) {
+    return section("reply_length", REPLY_LENGTH_GUIDE[state.replyLength]);
+  }
+  return null;
+}
+
+/**
  * Emits `<scene_controls>` on the active Move turn ONLY when `focus` or `linger` changed since the last Reply (or on
  * Turn 1 when Linger is on) — so steady-state turns stay 100% bare (max KV-cache) and mid-scene toggles never bust
  * Turn 0.
@@ -137,7 +154,7 @@ export function composerCall(ask: ComposerAsk, again?: { draft: string; notes: s
   const moments = recallFacts(state, standing);
   const opening = openingOf(state);
   const { move: moveBody, note: inlineNote } = splitMoveNote(ask.move);
-  const instructions = [PROMPT.trim(), playersPart(state.playerCharacter), REPLY_LENGTH_GUIDE[state.replyLength]].join("\n\n");
+  const instructions = [PROMPT.trim(), playersPart(state.playerCharacter)].join("\n\n");
 
   const chosen = opening === "day_view" && ask.choice?.scene ? state.plan?.scenes.find(item => item.id === ask.choice?.scene) : undefined;
   const sceneThatMatters = chosen
@@ -168,12 +185,14 @@ export function composerCall(ask: ComposerAsk, again?: { draft: string; notes: s
       ].join("\n"))
     : null;
 
+  const lengthGuide = replyLengthPart(state, ask.scene);
   const extra: (string | null)[] = [
     dayViewTask,
     sceneThatMatters,
     opening === "day_view" ? section("now", `It is ${say(state, state.clock)}.`) : null,
     sceneDeltaPart(state, ask.scene),
     sceneControlsPart(state, ask.scene),
+    lengthGuide,
     mentionedPart(ask, standing),
     inlineNote ? section("director_note", `Author direction for this Reply (obey fully in the scene; never speak aloud or treat as dialogue):\n${inlineNote}`) : null,
     state.pendingDirection?.text ? section("direction", `Redo direction: ${state.pendingDirection.text}`) : null,
@@ -187,6 +206,7 @@ export function composerCall(ask: ComposerAsk, again?: { draft: string; notes: s
     sceneThatMatters,
     mentionedPart(ask, standing),
     state.scene && !state.scene.closed && state.scene.linger ? section("scene_controls", "Linger is on: hold the moment without forcing a payoff.") : sceneControlsPart(state, ask.scene),
+    section("reply_length", REPLY_LENGTH_GUIDE[state.replyLength]),
     section(`move by="${state.playerCharacter}"`, moveBody || ask.move),
     inlineNote ? section("director_note", `Author direction for this Reply (obey fully in the scene; never speak aloud or treat as dialogue):\n${inlineNote}`) : null,
     state.pendingDirection?.text ? section("direction", `Redo direction: ${state.pendingDirection.text}`) : null,

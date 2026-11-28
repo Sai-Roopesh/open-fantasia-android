@@ -147,8 +147,25 @@ export function checkTruth(state: State, raw: RawTruth | undefined, how: TruthCh
     people.add(who);
     const feelings = line.feelings.flatMap(feeling => named([feeling.about], true).map(about => ({ about, feels: feeling.feels.trim() })));
     const said = new Set(feelings.map(feeling => feeling.about));
-    const before = state.truth.now[who]?.feelings.filter(feeling => !said.has(feeling.about)) ?? [];
-    const now: PersonNow = { who, now: line.now.trim(), feelings: [...feelings, ...before], wants: line.wants.trim(), hides: line.hides.trim(), scene: how.scene, sources };
+    const existing = state.truth.now[who];
+    const before = existing?.feelings.filter(feeling => !said.has(feeling.about)) ?? [];
+    const incomingNow = line.now.trim();
+    // Off-screen Weaver updates (`how.quotes === null`) must not wipe rich on-screen Chronicler snapshots with a short
+    // 1-line off-screen delta; preserve the standing snapshot and append the latest off-screen update instead.
+    const preserveOnScreen = !how.quotes && existing && existing.sources.length > 0 && incomingNow.length > 0;
+    const baseNow = existing ? existing.now.replace(/\s*Off-screen lately:[\s\S]*$/i, "").trim() : "";
+    const mergedNow = preserveOnScreen && baseNow && !incomingNow.toLocaleLowerCase().includes(baseNow.slice(0, Math.min(32, baseNow.length)).toLocaleLowerCase())
+      ? `${/[.!?]$/.test(baseNow) ? baseNow : `${baseNow}.`} Off-screen lately: ${incomingNow}`
+      : incomingNow;
+    const now: PersonNow = {
+      who,
+      now: mergedNow,
+      feelings: [...feelings, ...before],
+      wants: line.wants.trim() || (!how.quotes ? existing?.wants ?? "" : ""),
+      hides: line.hides.trim() || (!how.quotes ? existing?.hides ?? "" : ""),
+      scene: how.scene,
+      sources: preserveOnScreen ? existing.sources : sources
+    };
     update.now.push(now);
   }
 

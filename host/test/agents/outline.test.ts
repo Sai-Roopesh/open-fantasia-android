@@ -608,4 +608,28 @@ describe("when the Outline is reconsidered (openspec the-outline: The Outline is
     // What the deep pass looked up stays with the Outline after a focused one.
     expect(written.value.outline.lookedUp).toEqual(story.state().outline!.lookedUp);
   });
+
+  it("detects an ended Act even when builds_to wraps the Landmark name in a longer sentence, and canonicalizes buildsTo", () => {
+    const story = ledger(example("malfoy-problem"));
+    const verbose = yearOne();
+    verbose.acts[0]!.builds_to = "The Philosopher's Stone, June 1992 at the trapdoor. The landmark is complete.";
+    const checked = checkOutline(story.state(), nothingBeside(), START, verbose);
+    expect(checked.ok).toBe(true);
+    if (!checked.ok) return;
+    // Newly validated Outlines canonicalize verbose builds_to back to the exact Landmark name.
+    expect(checked.value.outline.acts[0]!.buildsTo).toBe("The Philosopher's Stone");
+
+    // Existing saved Outlines that already have a verbose buildsTo still advance to Act 2 once the Landmark passes.
+    story.add({
+      kind: "outline_set", reason: "legacy", planFollows: false, dropped: [], callId: "c", model: SONNET,
+      outline: {
+        ...checked.value.outline,
+        acts: checked.value.outline.acts.map((act, idx) => idx === 0 ? { ...act, buildsTo: "The Philosopher's Stone, June 1992. The landmark is complete." } : act)
+      }
+    });
+    played(story, "The end of term", "Day 280 10:00", [DRACONIA]);
+    const due = outlineDue(story.state(), nothingBeside());
+    expect(due?.depth).toBe("deep");
+    expect(due?.ask.why).toBe("act-ended");
+  });
 });

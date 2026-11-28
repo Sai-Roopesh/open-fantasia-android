@@ -330,6 +330,15 @@ describe("one writing generation with shared Directions", () => {
       reply: "Emma kisses you back.",
       meta: { days: 6, time: "09:00" }
     });
+    // Leading comma-style director notes split cleanly without swallowing the Move that follows.
+    expect(splitMoveNote("director note, the Saturday emporium was completed Friday\n\nthe haldi event has started.")).toEqual({
+      move: "the haldi event has started.",
+      note: "the Saturday emporium was completed Friday"
+    });
+    expect(splitMoveNote("I pick up the phone.\n\ndirector note:\n\nmake this brutal")).toEqual({
+      move: "I pick up the phone.",
+      note: "make this brutal"
+    });
 
     const s = playable();
     await s.play("I sit beside Hermione.\n\ndirector note:\nmake her sharp and impatient");
@@ -346,8 +355,9 @@ describe("one writing generation with shared Directions", () => {
     expect(secondCall.conversation!.map(turn => turn.text).join("\n")).not.toContain("make her sharp and impatient");
     expect(passages(s.mac.tree.pathTo(s.head())).map(item => item.text).join("\n")).not.toContain("director note");
 
-    // Switch to Short reply length: verbosity maps to low.
+    // Switch to Short reply length: verbosity maps to low and SceneView exposes reply_length directly.
     s.engine.setReplyLength(s.storyId, "short", s.head(), "len-short");
+    expect(s.view().reply_length).toBe("short");
     await s.play("I glance at the fire.");
     const thirdCall = s.models.requests.filter(request => request.agent === "actor").at(-1)!;
     expect((codexBody(conversationOf(thirdCall), "gpt-6.1-sol", { story: [], web: false }).text as { verbosity: string }).verbosity).toBe("low");

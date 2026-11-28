@@ -182,4 +182,39 @@ describe("the Rephraser (Human Speech Agent)", () => {
     expect(enabled.status).toBe(200);
     expect(rephrasesEveryReply(running.mac.home)).toBe(true);
   });
+
+  it("strips future-only Director sections from Rephraser and rejects invented off-scene characters, dropped cast, and wild expansion", async () => {
+    const s = playable(undefined, {
+      actor: [
+        { answer: "Hermione sets her quill down and watches you across the table while Ron yawns from the sofa near the fire." },
+        { answer: "Hermione folds the parchment and slides it back toward you. \"Keep it until tomorrow morning, and don't tell anyone.\"" }
+      ],
+      rephraser: [
+        // 1st attempt: invents off-scene character Severus Snape walking in -> rejected and repaired.
+        { answer: "Hermione sets her quill down as Severus Snape steps out of the shadows beside Ron's sofa." },
+        // 2nd attempt: faithful to Hermione + Ron -> accepted.
+        { answer: "Hermione puts her quill down and eyes you across the table while Ron yawns from the sofa by the fire." },
+        // Next turn 1st attempt: wildly expands a short draft into an invented 200-word speech -> rejected and repaired.
+        { answer: `Hermione folds the parchment. ${Array.from({ length: 180 }, (_, i) => `extra${i}`).join(" ")}` },
+        // 2nd attempt: crisp faithful rewrite -> accepted.
+        { answer: "Hermione folds the parchment and pushes it back over the table. \"Keep this until tomorrow morning, and keep quiet about it.\"" }
+      ]
+    });
+    setEditsEveryReply(s.mac.home, false);
+    setJobModel(s.mac.home, "rephraser", { provider: "opencode", model: "grok-4.7", effort: "medium" });
+
+    await s.play("I wait for Hermione to speak.");
+    const firstRephrase = s.models.requests.find(r => r.agent === "rephraser")!;
+    // Grounded in canon (<people_now>, <what_each_knows>) but stripped of future-only planning (<outline>, <long_run>, <threads>).
+    expect(firstRephrase.conversation![0]!.text).toContain("<people_now>");
+    expect(firstRephrase.conversation![0]!.text).not.toContain("<outline>");
+    expect(firstRephrase.conversation![0]!.text).not.toContain("<long_run>");
+    expect(firstRephrase.conversation![0]!.text).not.toContain("<threads>");
+    expect(s.path().at(-1)).toMatchObject({ kind: "reply", text: expect.not.stringContaining("Snape") });
+
+    // Second turn: wild expansion caught and repaired.
+    await s.play("I nod and reach for the note.");
+    expect(s.path().at(-1)).toMatchObject({ kind: "reply", text: expect.stringContaining("keep quiet about it") });
+    expect(s.path().at(-1)).not.toMatchObject({ text: expect.stringContaining("extra50") });
+  });
 });

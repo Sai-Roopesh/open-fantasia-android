@@ -363,4 +363,51 @@ describe("the Chronicler's call", () => {
     const bad = { answer: JSON.stringify({ summary: "x" }) };
     await expect(writeChronicle(new Models(ledger().mac.db, { claude: new ScriptedRunner([bad, bad]) }), [SONNET], given, "story", "trace-c", new AbortController().signal)).rejects.toBeInstanceOf(AgentFailed);
   });
+
+  it("salvages verbatim quotes when Chronicler swaps valid passage labels (P2 vs P3) and auto-projects player bonds from truth.between", () => {
+    const given = ask();
+    const checked = checkChronicle(given, [], answer({
+      moments: [{
+        what: "Meera offers biscuits for the tea.",
+        // Valid label P2 in this Scene, but the quote actually sits in P3.
+        quotes: [{ entry: "P2", text: "“For the tea,” she says. That's all." }],
+        there: ["Meera Kulkarni"],
+        weight: 3
+      }],
+      bonds: [],
+      truth: {
+        people: [{
+          who: "Meera Kulkarni",
+          now: "Wary but sharing her biscuits across the berth.",
+          feelings: [{ about: "Ishaan Mehra", feels: "Less annoyed than she expected." }],
+          wants: "To reach Shimla in peace.",
+          hides: "She noticed he lied to Bhalla.",
+          quotes: [{ entry: "P4", text: "“For the tea,” she says." }]
+        }],
+        beliefs: { open: [], close: [] },
+        between: [{
+          people: ["Ishaan Mehra", "Meera Kulkarni"],
+          stands: "Wary seatmates who just shared biscuits.",
+          turn: "She handed over Parle-G after he admitted the interview.",
+          keepsakes: [],
+          quotes: [{ entry: "P2", text: "“For the tea,” she says." }]
+        }],
+        truths: { open: [], close: [] },
+        rules: { open: [], close: [] },
+        names: []
+      }
+    }));
+    expect(checked.ok).toBe(true);
+    if (!checked.ok) return;
+    expect(checked.dropped).toEqual([]);
+    expect(checked.value.moments).toHaveLength(1);
+    expect(checked.value.truth.now).toHaveLength(1);
+    expect(checked.value.truth.now[0]!.who).toBe("Meera Kulkarni");
+    // Player bond is auto-projected from truth.between when `bonds` was left empty.
+    expect(checked.value.bonds).toEqual([{
+      who: "Meera Kulkarni",
+      standing: "Wary seatmates who just shared biscuits.",
+      turn: "She handed over Parle-G after he admitted the interview."
+    }]);
+  });
 });

@@ -211,4 +211,24 @@ describe("the Story's tools (docs/adr/0018; the-storys-mind design decision 4)",
     expect(person).toContain("- (18 earlier left out)\n- Scene 1: Moment 19 about the egg.");
     expect(person.length).toBeLessThanOrEqual(8_100);
   });
+
+  it("provides compact read_timeline, read_scene_beats, and read_truth tools for agents", () => {
+    const { story } = twoScenes();
+    const timeline = tool(story, "read_timeline").run({});
+    expect(timeline.line).toBe("read the Story's timeline");
+    expect(timeline.answer).toContain("Scene 1, “After curfew”");
+    expect(timeline.answer).toContain("Scene 2, “The Owlery”");
+    expect(timeline.answer).toContain("Ron told Lavender");
+
+    const beats = tool(story, "read_scene_beats").run({ number: 1 });
+    expect(beats.line).toBe("read Scene 1's beats");
+    expect(beats.answer).toContain("P1 [opening]:");
+    expect(beats.answer).toContain("[Roopesh Gantasala]:");
+    expect(beats.answer).toContain("Record:");
+
+    const promises = tool(story, "read_truth").run({ kind: "promise" });
+    expect(promises.line).toBe("read promise truths");
+    expect(promises.answer).toContain("[t1] Promise");
+    expect(promises.answer).toContain("Hermione keeps the egg to herself");
+  });
 });

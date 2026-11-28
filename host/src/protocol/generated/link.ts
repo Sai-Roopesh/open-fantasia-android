@@ -273,6 +273,10 @@ export interface SceneView {
    */
   opening: NextScene | null;
   brief: Brief;
+  /**
+   * How long Replies should run on this Path (short, medium, full); optional for compatibility with older caches.
+   */
+  reply_length?: "short" | "medium" | "full";
 }
 /**
  * This interface was referenced by `Link`'s JSON-Schema
