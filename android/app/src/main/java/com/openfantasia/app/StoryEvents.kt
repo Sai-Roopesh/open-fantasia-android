@@ -160,8 +160,12 @@ class SceneProjection(initial: SceneView) {
                 turn = TurnState(kind = event.turnStep?.kind ?: TurnStateKind.Writing, traceID = event.traceID))
             StoryEventKind.TurnStep -> view.copy(seq = maxOf(view.seq, event.seq), turn = TurnState(kind = requireNotNull(event.turnStep).kind,
                 traceID = event.traceID ?: view.turn.traceID))
-            StoryEventKind.ReplyFailed -> view.copy(seq = maxOf(view.seq, event.seq), exchanges = view.exchanges.withoutStreaming(),
-                turn = TurnState(kind = TurnStateKind.Failed, reason = requireNotNull(event.reason), traceID = event.traceID))
+            StoryEventKind.ReplyFailed -> view.copy(
+                seq = maxOf(view.seq, event.seq),
+                headEntryID = event.headEntryID ?: view.headEntryID,
+                exchanges = view.exchanges.withoutStreaming(),
+                turn = TurnState(kind = TurnStateKind.Failed, reason = requireNotNull(event.reason), traceID = event.traceID)
+            )
         }
         // Retry can reuse the Move's seq, so a start resumes from the entry it follows.
         if (event.kind == StoryEventKind.ReplyStarted) lastEventID = envelope.id?.takeIf { order?.seq == event.seq } ?: event.seq.toString()

@@ -20,7 +20,10 @@ export function replyOnPath(mac: Mac, path: StoryPath, entryId: string): Entry {
     const before = entries.find(item => item.id === entry.parentId);
     if (before) return before;
   }
-  const reply = entry && (entry.payload.kind === "reply" || (entry.payload.kind === "scene_opened" && entry.payload.prose !== null));
+  const reply = entry && (
+    entry.payload.kind === "reply"
+    || (entry.payload.kind === "scene_opened" && entry.payload.prose !== null)
+  );
   if (!entry || !reply) throw new LinkError("invalid", "That is not a Reply or a Move on this Path.");
   return entry;
 }
@@ -46,12 +49,19 @@ export function tryAnotherWay(mac: Mac, path: StoryPath, from: string | null): S
   return mac.tree.startPath(path.storyId, reply.id, "tried", reply.id);
 }
 
-/** Rewind [path] to [to]: what came after is set aside as a Path of its own, and [path] goes back to [to]. */
-export function rewind(mac: Mac, path: StoryPath, to: string): StoryPath {
+/**
+ * Rewind [path] to [to]: when played content (a committed Reply or Scene close) exists after [to], what came after is
+ * set aside as a Path of its own; when only an unanswered/interrupted Move tail sits after [to], the head rewinds
+ * cleanly without spawning a dead `set_aside` archive branch (docs/adr/0028).
+ */
+export function rewind(mac: Mac, path: StoryPath, to: string): StoryPath | null {
   const reply = replyOnPath(mac, path, to);
   if (reply.id === path.headEntryId) throw new LinkError("invalid", "Nothing comes after the latest Reply to set aside.");
+  const entries = mac.tree.pathTo(path.headEntryId);
+  const tail = entries.slice(entries.findIndex(item => item.id === reply.id) + 1);
+  const hasPlayedTail = tail.some(item => item.payload.kind === "reply" || item.payload.kind === "scene_closed");
   return mac.db.transaction(() => {
-    const aside = mac.tree.createPath(path.storyId, "", path.headEntryId, false, "set_aside", reply.id);
+    const aside = hasPlayedTail ? mac.tree.createPath(path.storyId, "", path.headEntryId, false, "set_aside", reply.id) : null;
     if (!mac.tree.moveHead(path.id, path.headEntryId, reply.id)) throw new LinkError("stale_head", "The Story has moved on since you last looked. Nothing was changed.");
     return aside;
   })();

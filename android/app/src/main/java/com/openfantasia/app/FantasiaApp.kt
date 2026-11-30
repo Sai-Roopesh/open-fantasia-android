@@ -96,7 +96,7 @@ import kotlinx.coroutines.launch
                             removeTaste = model::removeTaste, modifier = Modifier.weight(1f), reword = { scope, line -> model.openStoryEditor(StoryEdit.Taste(line, scope)) },
                             brief = scene.brief, editBrief = { model.openStoryEditor(StoryEdit.Brief(scene.brief.more, scene.brief.less)) },
                             besideEnabled = state.canChangeBeside, note = state.noteDraft, writeNote = model::writeNote, sendNote = model::sendNote,
-                            deleteNote = model::deleteNote, editNote = model::editNote)
+                            deleteNote = model::deleteNote, editNote = model::editNote, openDirector = model::openDirectorChat)
                     } else if (state.showingStory) {
                         StoryScreen(state.story, state.canChangePath, back = model::closeStoryScreen, edit = model::openStoryEditor,
                             setLength = model::setReplyLength, modifier = Modifier.weight(1f))
@@ -112,7 +112,7 @@ import kotlinx.coroutines.launch
                             storyTitle = state.stories.firstOrNull { it.id == scene.storyID }?.title ?: scene.scene.title,
                             sceneEndFailure = { SceneEndFailureContent(state, it, model::retrySceneEnd, model::loadModels) },
                             react = model::react, reaction = state.shownReaction, reactEnabled = state.canReact,
-                            failure = { ReplyFailure(state, model::retryReply, model::loadModels) })
+                            failure = { ReplyFailure(state, model::retryReply, model::loadModels, discardMove = model::discardMove, editMove = model::edit) })
                         if (state.sceneEndDone) {
                             if (scene.dayView == null) HorizontalDivider(color = FantasiaHeaderLine)
                             Column(Modifier.padding(start = 16.dp, end = 16.dp, top = if (scene.dayView == null) 10.dp else 4.dp, bottom = if (scene.dayView == null) 18.dp else 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {

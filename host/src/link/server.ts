@@ -9,7 +9,7 @@ import type { Engine } from "../engine/engine.js";
 import type { Mac } from "../mac.js";
 import type { ModelChoice } from "../story/state.js";
 import { CONTRACT_VERSION } from "../protocol/generated/contract.js";
-import type { ArcsRequest, ChooseRequest, ClockRequest, DirectorChatCommitRequest, DirectorChatMessageRequest, DirectorChatSessionRequest, DropLandmarkRequest, LandmarkRequest, PlaceRequest, PremiseRequest, ReplyLengthRequest, RewordTasteRequest, StyleRequest, WorldRequest, EditRequest, GroupRequest, LeadRequest, PersonEdit, RetryRequest, SetActorRequest, SetEditorEnabledRequest, BriefRequest, ReactionRequest, SetJobModelRequest, EndSceneRequest, ErrorBody, FocusRequest, LingerRequest, MoveRequest, PairRequest, RedoRequest, RemoveTasteRequest, RenamePathRequest, RewindRequest, SteeringNoteRequest, TryAnotherWayRequest } from "../protocol/generated/link.js";
+import type { ArcsRequest, ChooseRequest, ClockRequest, DirectorChatCommitRequest, DirectorChatMessageRequest, DirectorChatSessionRequest, DiscardMoveRequest, DropLandmarkRequest, LandmarkRequest, PlaceRequest, PremiseRequest, ReplyLengthRequest, RewordTasteRequest, StyleRequest, WorldRequest, EditRequest, GroupRequest, LeadRequest, PersonEdit, RetryRequest, SetActorRequest, SetEditorEnabledRequest, BriefRequest, ReactionRequest, SetJobModelRequest, EndSceneRequest, ErrorBody, FocusRequest, LingerRequest, MoveRequest, PairRequest, RedoRequest, RemoveTasteRequest, RenamePathRequest, RewindRequest, SteeringNoteRequest, TryAnotherWayRequest } from "../protocol/generated/link.js";
 import { dropNote, editNote, writeNote } from "../store/beside.js";
 import type { SteeringNoteEditRequest } from "../protocol/generated/link.js";
 import { newTraceId, Traces } from "../trace.js";
@@ -72,6 +72,7 @@ const validSteeringNote = ajv.compile<SteeringNoteRequest>({ $ref: "link#/$defs/
 const validDirectorChatMessage = ajv.compile<DirectorChatMessageRequest>({ $ref: "link#/$defs/DirectorChatMessageRequest" });
 const validDirectorChatSession = ajv.compile<DirectorChatSessionRequest>({ $ref: "link#/$defs/DirectorChatSessionRequest" });
 const validDirectorChatCommit = ajv.compile<DirectorChatCommitRequest>({ $ref: "link#/$defs/DirectorChatCommitRequest" });
+const validDiscardMove = ajv.compile<DiscardMoveRequest>({ $ref: "link#/$defs/DiscardMoveRequest" });
 
 const IMAGE_TYPES: Record<string, string> = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp" };
 
@@ -284,6 +285,11 @@ export function buildLink(options: LinkOptions): FastifyInstance {
 
   app.post<{ Params: { id: string } }>("/stories/:id/cancel", async request =>
     engine.cancelReply(request.params.id, request.traceId));
+
+  app.post<{ Params: { id: string } }>("/stories/:id/discard-move", async request => {
+    if (!validDiscardMove(request.body)) throw new LinkError("invalid", "Discarding a Move needs the entry the phone last saw.");
+    return engine.discardMove(request.params.id, request.body.after, request.traceId);
+  });
 
   // Retry, or another model for this one try (openspec presence: Nothing fails silently). An empty body is a plain Retry.
   app.post<{ Params: { id: string } }>("/stories/:id/retry", async request => {

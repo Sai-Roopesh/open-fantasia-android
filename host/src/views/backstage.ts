@@ -49,6 +49,7 @@ export function backstageView(mac: Mac, storyId: string, traceId: string): Backs
     notes: beside.notes.map(note => ({ id: note.id, text: note.text, written_at: note.writtenAt, answered: note.answeredBy !== null, active: note.active !== false })),
     truth: truthView(state, path),
     player_taste: beside.playerTaste,
+    pending_briefs: state.pendingBriefs.map(brief => ({ id: brief.id, summary: brief.summary, keep_in_mind: brief.keepInMind, scene: brief.scene })),
     offscreen: days,
     threads: state.threads.map(thread => ({ name: thread.name, now: thread.now })),
     lives: Object.entries(state.lives).map(([who, life]) => ({ who, where: life.where, doing: life.doing })),

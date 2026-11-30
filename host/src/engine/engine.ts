@@ -22,7 +22,7 @@ import { nameIndex, storyName } from "../story/names.js";
 import { checkPerson, portraitExtension } from "./people.js";
 import { arcsSet, clockSet, landmarkDropped, landmarkSet, placeSet, premiseSet, replyLengthSet, styleSet, worldSet, worldStands } from "./story.js";
 import type { Models } from "../models/model-call.js";
-import type { Accepted, ChooseRequest, DirectorChatCommitRequest, DirectorChatView, SceneEnd, StoryEvent, TurnAccepted, TurnState } from "../protocol/generated/link.js";
+import type { Accepted, ChooseRequest, DirectorChatCommitRequest, DirectorChatView, DiscardMoveResponse, SceneEnd, StoryEvent, TurnAccepted, TurnState } from "../protocol/generated/link.js";
 import { answerNotes, besideOf, forgetLesson, rewordLesson, setBrief, setReaction, tasteOf, writeNote, type TasteScope } from "../store/beside.js";
 import { appendDirectorMessage, commitDirectorSession, createDirectorSession, directorMessages, directorSessionById, discardDirectorSession, openDirectorSession, saveDirectorProposal } from "../store/director-chat.js";
 import type { StoryPath } from "../store/tree.js";
@@ -161,15 +161,58 @@ export class Engine {
     this.drafts = new Drafts(mac.db);
   }
 
-  /** Stops an in-flight Reply cleanly; leaves the player's Move intact so Retry / Another model / Edit are ready. */
-  cancelReply(storyId: string, traceId: string): Accepted {
-    const path = this.path(storyId);
+  /**
+   * Stops an in-flight Reply atomically (docs/adr/0028): aborts the active provider call and awaits clean turn
+   * teardown (rolling back any orphaned intermediate `beat_note` or reply-less `scene_opened`) before returning the
+   * authoritative `head_entry_id`, so immediate Retry / Edit / Discard / Rewind never hit `busy` or `stale_head`.
+   */
+  async cancelReply(storyId: string, traceId: string): Promise<Accepted> {
     const turn = this.turns.get(storyId);
     if (turn) {
       turn.cancelled = true;
       turn.abort.abort();
+      await turn.done.catch(() => {});
     }
-    return { head_entry_id: path.headEntryId, trace_id: traceId };
+    return { head_entry_id: this.path(storyId).headEntryId, trace_id: traceId };
+  }
+
+  /**
+   * Discards an unanswered/stopped/failed Move (or cancels an interrupted Redo) without spawning a dead `set_aside`
+   * branch (docs/adr/0028). Returns the authoritative new `head_entry_id` and, for an ordinary unanswered Move, its
+   * text so the phone restores it straight into the composer.
+   */
+  discardMove(storyId: string, after: string, traceId: string): DiscardMoveResponse {
+    const path = this.pathHead(storyId, after);
+    const head = this.mac.tree.entry(path.headEntryId);
+    if (!head || !this.waiting(head)) {
+      throw new LinkError("invalid", "There is no unanswered Move to discard.");
+    }
+    const entries = this.mac.tree.pathTo(head.id);
+    const moveIndex = entries.findLastIndex(entry => entry.payload.kind === "move");
+    const move = moveIndex >= 0 ? entries[moveIndex] : undefined;
+    if (!move || move.payload.kind !== "move") {
+      throw new LinkError("invalid", "There is no Move to discard.");
+    }
+    const tail = entries.slice(moveIndex + 1);
+    const redo = tail.findLast(entry => entry.payload.kind === "redo");
+    const rejectedId = redo?.payload.kind === "redo" ? redo.payload.rejected?.id : undefined;
+    const restoredReply = rejectedId ? this.mac.tree.entry(rejectedId) : null;
+    const targetId = restoredReply ? restoredReply.id : move.parentId;
+    if (!targetId) throw new LinkError("invalid", "Nothing precedes this Move to return to.");
+    this.mac.db.transaction(() => {
+      for (const item of tail) {
+        if (item.payload.kind === "beat_note") this.drafts.delete(item.id);
+      }
+      if (!this.mac.tree.moveHead(path.id, head.id, targetId)) {
+        throw new LinkError("stale_head", "The Story has moved on since you last looked. Nothing was changed.");
+      }
+    })();
+    this.pathChanged(storyId, targetId, traceId);
+    return {
+      head_entry_id: targetId,
+      discarded_text: restoredReply ? null : move.payload.text,
+      trace_id: traceId
+    };
   }
 
   move(storyId: string, text: string, after: string, traceId: string): TurnAccepted {
@@ -1314,12 +1357,44 @@ export class Engine {
       }
       await this.actorStep(turn, head);
     } catch (error) {
-      const stoppedAt = this.mac.tree.entry(this.mac.tree.path(turn.pathId)?.headEntryId ?? "") ?? turn.move;
+      let stoppedAt = this.mac.tree.entry(this.mac.tree.path(turn.pathId)?.headEntryId ?? "") ?? turn.move;
+      if (turn.cancelled) {
+        stoppedAt = this.rewindOrphanedTurnHead(turn, stoppedAt);
+      }
       const reason = turn.cancelled ? "Stopped." : `${TURN_FAILED[turn.step]}: ${error instanceof Error ? error.message : String(error)}`;
       this.failures.set(turn.storyId, { headId: stoppedAt.id, reason, traceId: turn.traceId, job: turn.step });
       this.turns.delete(turn.storyId);
       this.emit(turn.storyId, this.failed(stoppedAt, reason, turn.traceId));
     }
+  }
+
+  /**
+   * When a turn is explicitly cancelled before committing a Reply, strips any orphaned trailing `beat_note` (and its
+   * draft) and any uncommitted reply-less `scene_opened(startsAt === turn.move.id)` so the Path head sits cleanly on
+   * the unanswered Move / Redo / Gap boundary (docs/adr/0028).
+   */
+  private rewindOrphanedTurnHead(turn: Turn, current: Entry): Entry {
+    let target = current;
+    const orphanNotes: string[] = [];
+    while (target.id !== turn.move.id && target.parentId) {
+      if (target.payload.kind === "beat_note") {
+        orphanNotes.push(target.id);
+      } else if (target.payload.kind === "scene_opened" && target.payload.startsAt === turn.move.id && target.payload.prose === null) {
+        // Uncommitted opening frame written alongside the cancelled beat_note.
+      } else {
+        break;
+      }
+      const parent = this.mac.tree.entry(target.parentId);
+      if (!parent) break;
+      target = parent;
+    }
+    if (target.id !== current.id) {
+      this.mac.db.transaction(() => {
+        for (const noteId of orphanNotes) this.drafts.delete(noteId);
+        this.mac.tree.moveHead(turn.pathId, current.id, target.id);
+      })();
+    }
+    return target;
   }
 
   /** A choice later than now leaves a Gap: the World moves on over it before the Writer plans the Scene. */
@@ -1502,7 +1577,7 @@ export class Engine {
   }
 
   private failed(head: Entry, reason: string, traceId: string): OutgoingEvent {
-    return { id: `${head.seq}.failed`, event: { kind: "reply_failed", seq: head.seq, reason, trace_id: traceId } };
+    return { id: `${head.seq}.failed`, event: { kind: "reply_failed", seq: head.seq, reason, head_entry_id: head.id, trace_id: traceId } };
   }
 
   private publish(storyId: string, entry: Entry): void {

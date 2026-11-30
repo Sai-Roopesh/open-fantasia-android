@@ -599,6 +599,13 @@
         "reason": {
           "type": "string"
         },
+        "head_entry_id": {
+          "description": "reply_failed: authoritative head entry id on the Path after the turn stopped or failed (docs/adr/0028).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "trace_id": {
           "type": "string"
         },
@@ -1085,6 +1092,49 @@
         "can_delete": {
           "description": "False for the Path the player is on.",
           "type": "boolean"
+        },
+        "origin": {
+          "description": "How this Path began: main, tried, edited, beginning, or set_aside (docs/adr/0028).",
+          "type": "string",
+          "enum": [
+            "main",
+            "tried",
+            "edited",
+            "beginning",
+            "set_aside"
+          ]
+        },
+        "archived": {
+          "description": "True when this Path is an unopened Rewind set_aside archive entry.",
+          "type": "boolean"
+        },
+        "fork_scene": {
+          "description": "Scene where this Path branched from its parent, e.g. \"Scene 9 · The Five O'Clock Hour\", or null for main/beginning.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fork_snippet": {
+          "description": "Short excerpt of the first diverging Move or Reply on this branch after the fork point.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "latest_snippet": {
+          "description": "Short excerpt of the latest Move or Reply at this Path's head.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "scene_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "clock_label": {
+          "type": "string"
         }
       }
     },
@@ -1398,6 +1448,13 @@
           "type": "array",
           "items": {
             "type": "string"
+          }
+        },
+        "pending_briefs": {
+          "description": "Path-scoped Writers' Room briefs committed by the player awaiting Scene-end Outline integration (docs/adr/0027, 0028).",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PendingBriefView"
           }
         }
       }
@@ -4217,6 +4274,71 @@
             "future",
             "this_scene_and_future"
           ]
+        }
+      }
+    },
+    "DiscardMoveRequest": {
+      "description": "Discards an unanswered/interrupted Move (or cancels an interrupted Redo) without spawning a dead set_aside Path (docs/adr/0028).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "after"
+      ],
+      "properties": {
+        "after": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "DiscardMoveResponse": {
+      "description": "Authoritative head after discarding an unanswered Move, plus its text to restore into the composer when applicable.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "head_entry_id",
+        "trace_id"
+      ],
+      "properties": {
+        "head_entry_id": {
+          "type": "string"
+        },
+        "discarded_text": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "trace_id": {
+          "type": "string"
+        }
+      }
+    },
+    "PendingBriefView": {
+      "description": "A committed Writers' Room brief awaiting deep Outline integration.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "summary",
+        "keep_in_mind",
+        "scene"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "summary": {
+          "type": "string"
+        },
+        "keep_in_mind": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "scene": {
+          "type": "integer"
         }
       }
     }

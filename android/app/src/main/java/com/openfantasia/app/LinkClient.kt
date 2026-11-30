@@ -131,6 +131,8 @@ class LinkClient(val address: HttpUrl, fingerprint: String, private val deviceTo
         command(listOf("stories", storyID, "reaction"), commandJson.encodeToString(request))
     suspend fun edit(storyID: String, request: EditRequest): Accepted =
         command(listOf("stories", storyID, "edit"), commandJson.encodeToString(request))
+    suspend fun discardMove(storyID: String, request: DiscardMoveRequest): DiscardMoveResponse =
+        command(listOf("stories", storyID, "discard-move"), commandJson.encodeToString(request))
     suspend fun directorChat(storyID: String): DirectorChatView =
         command(listOf("stories", storyID, "director-chat"))
     suspend fun sendDirectorMessage(storyID: String, request: DirectorChatMessageRequest): DirectorChatView =

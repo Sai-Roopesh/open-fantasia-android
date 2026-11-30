@@ -808,6 +808,12 @@ data class StoryEvent (
     val delta: String? = null,
 
     /**
+     * reply_failed: authoritative head entry id on the Path after the turn stopped or failed (docs/adr/0028).
+     */
+    @SerialName("head_entry_id")
+    val headEntryID: String? = null,
+
+    /**
      * scene_opened and focus_set: who the Scene is focused on, or null.
      */
     val focus: String? = null,
@@ -1022,7 +1028,24 @@ data class PathCard (
     /**
      * The player's name for it, or its newest Scene: "Scene 14 · After curfew".
      */
-    val title: String
+    val title: String,
+    val origin: String? = null,
+    val archived: Boolean? = null,
+
+    @SerialName("fork_scene")
+    val forkScene: String? = null,
+
+    @SerialName("fork_snippet")
+    val forkSnippet: String? = null,
+
+    @SerialName("latest_snippet")
+    val latestSnippet: String? = null,
+
+    @SerialName("scene_count")
+    val sceneCount: Long? = null,
+
+    @SerialName("clock_label")
+    val clockLabel: String? = null
 )
 
 /**
@@ -1188,6 +1211,9 @@ data class BackstageView (
      */
     @SerialName("player_taste")
     val playerTaste: List<String>,
+
+    @SerialName("pending_briefs")
+    val pendingBriefs: List<PendingBriefView> = emptyList(),
 
     /**
      * The record: each Scene not yet recorded, and each recorded with parts left out, newest
@@ -2782,4 +2808,32 @@ data class DirectorChatCommitRequest (
     val thisScene: String? = null,
 
     val scope: String
+)
+
+@Serializable
+data class DiscardMoveRequest (
+    val after: String
+)
+
+@Serializable
+data class DiscardMoveResponse (
+    @SerialName("head_entry_id")
+    val headEntryID: String,
+
+    @SerialName("discarded_text")
+    val discardedText: String? = null,
+
+    @SerialName("trace_id")
+    val traceID: String
+)
+
+@Serializable
+data class PendingBriefView (
+    val id: String,
+    val summary: String,
+
+    @SerialName("keep_in_mind")
+    val keepInMind: List<String>,
+
+    val scene: Long
 )

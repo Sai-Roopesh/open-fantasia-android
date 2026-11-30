@@ -574,6 +574,7 @@ export interface StoryEvent {
    */
   delta?: string;
   reason?: string;
+  head_entry_id?: string | null;
   trace_id?: string;
   day_view?: DayView1;
   /**
@@ -773,6 +774,13 @@ export interface PathCard {
    * False for the Path the player is on.
    */
   can_delete: boolean;
+  origin?: "main" | "tried" | "edited" | "beginning" | "set_aside";
+  archived?: boolean;
+  fork_scene?: string | null;
+  fork_snippet?: string | null;
+  latest_snippet?: string | null;
+  scene_count?: number;
+  clock_label?: string;
 }
 /**
  * Try another way from a Reply, or, with from null, start again from the beginning (openspec paths).
@@ -925,6 +933,7 @@ export interface BackstageView {
    * The player's own Taste, which every Story starts with (openspec long-run: Taste is short, readable and the player's).
    */
   player_taste: string[];
+  pending_briefs?: PendingBriefView[];
 }
 /**
  * This interface was referenced by `Link`'s JSON-Schema
@@ -2183,4 +2192,18 @@ export interface DirectorChatCommitRequest {
   keep_in_mind: string[];
   this_scene?: string | null;
   scope: "future" | "this_scene_and_future";
+}
+export interface DiscardMoveRequest {
+  after: string;
+}
+export interface DiscardMoveResponse {
+  head_entry_id: string;
+  discarded_text?: string | null;
+  trace_id: string;
+}
+export interface PendingBriefView {
+  id: string;
+  summary: string;
+  keep_in_mind: string[];
+  scene: number;
 }

@@ -16,4 +16,7 @@ export class Drafts {
   save(note: string, draft: Draft): void {
     this.db.prepare("INSERT INTO reply_drafts (note_id, draft) VALUES (?, ?) ON CONFLICT(note_id) DO UPDATE SET draft = excluded.draft").run(note, JSON.stringify(draft));
   }
+  delete(note: string): void {
+    this.db.prepare("DELETE FROM reply_drafts WHERE note_id = ?").run(note);
+  }
 }

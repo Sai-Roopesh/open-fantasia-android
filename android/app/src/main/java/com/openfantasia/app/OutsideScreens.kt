@@ -4,6 +4,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -13,12 +15,10 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -109,75 +109,295 @@ private val FantasiaRumourGround = Color(0xFF30261A)
     }
 }
 
+private enum class BackstageTab(val label: String) {
+    Plan("Plan"),
+    World("World"),
+    Memory("Memory"),
+    Prefs("Prefs")
+}
+
+private enum class MemoryFilter(val label: String) {
+    All("All"),
+    People("People"),
+    Between("Between"),
+    Truths("Truths"),
+    Rules("Rules"),
+    Names("Names")
+}
+
 /**
- * Backstage as drawn in Backstage.dc.html (openspec outside-the-scene: Backstage shows everything else, only when
- * visited): what the Player Character does not know. The player's brief, the Outline and the player's notes to the
- * Director, How it's going, The record, Off-screen one day at a time, the Threads, the Lives by tier, the Director's
- * Stretch, the Writer's plan for this Scene, what the Story keeps with where each item came from, and the Story's Taste
- * beside the player's own, each lesson with a ✕. The brief is on the Path ([enabled]); Taste and the notes live beside
- * the Story ([besideEnabled]).
+ * 4-tab Backstage screen (docs/adr/0028): replaces the 14-section vertical wall with scannable, mobile-first tabs:
+ * - Plan: Writers' Room CTA + pending briefs, Current Act & Outline (collapsible secondary lists), Active Stretch, Your Brief.
+ * - World: Off-screen happenings (day filter), Active Threads, Lives by Tier (collapsible Others).
+ * - Memory: What the Story Keeps with category filter chips + collapsible ended truths.
+ * - Prefs: Active Directions (Active/Archived filter), Story & Global Taste, collapsed Diagnostics (How It's Going + Record).
  */
-@Composable fun BackstageScreen(backstage: BackstageView?, playerCharacter: String, enabled: Boolean, back: () -> Unit,
-    removeTaste: (Scope, String) -> Unit, modifier: Modifier = Modifier, reword: (Scope, String) -> Unit = { _, _ -> },
-    brief: Brief = Brief(more = emptyList(), less = emptyList()), editBrief: () -> Unit = {}, besideEnabled: Boolean = enabled,
-    note: String = "", writeNote: (String) -> Unit = {}, sendNote: () -> Unit = {}, deleteNote: (String) -> Unit = {}, editNote: (String, String, Boolean) -> Unit = { _, _, _ -> }) {
+@Composable fun BackstageScreen(
+    backstage: BackstageView?,
+    playerCharacter: String,
+    enabled: Boolean,
+    back: () -> Unit,
+    removeTaste: (Scope, String) -> Unit,
+    modifier: Modifier = Modifier,
+    reword: (Scope, String) -> Unit = { _, _ -> },
+    brief: Brief = Brief(more = emptyList(), less = emptyList()),
+    editBrief: () -> Unit = {},
+    besideEnabled: Boolean = enabled,
+    note: String = "",
+    writeNote: (String) -> Unit = {},
+    sendNote: () -> Unit = {},
+    deleteNote: (String) -> Unit = {},
+    editNote: (String, String, Boolean) -> Unit = { _, _, _ -> },
+    openDirector: () -> Unit = {}
+) {
+    var tab by remember { mutableStateOf(BackstageTab.Plan) }
     Column(modifier.background(BackstageGround)) {
-        OutsideHeader("Backstage", back, BackstageLine)
-        if (backstage == null) { Loading(Modifier.weight(1f)); return@Column }
-        var day by remember(backstage.offscreen) { mutableStateOf(backstage.offscreen.firstOrNull()?.day) }
-        LazyColumn(Modifier.weight(1f).testTag("backstage"), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(22.dp)) {
-            item(key = "notice") {
-                Text("Spoilers · hidden from $playerCharacter and never shown in the Story.",
-                    style = FantasiaType.caption, color = FantasiaSecondary,
-                    modifier = Modifier.fillMaxWidth().background(BackstageCard, RoundedCornerShape(14.dp)).drawBehind {
-                        drawRoundRect(BackstageDash, cornerRadius = CornerRadius(14.dp.toPx()),
-                            style = Stroke(1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f))))
-                    }.padding(horizontal = 14.dp, vertical = 12.dp))
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            IconButton(onClick = back, modifier = Modifier.size(44.dp).semantics { contentDescription = "Back to the Scene" }) {
+                FantasiaIcon(FantasiaIconKind.Back, Modifier.size(22.dp))
             }
-            item(key = "brief") { YourBrief(brief, enabled, editBrief) }
-            backstage.outline?.let { outline -> item(key = "outline") { OutlineCard(outline) } }
-            item(key = "notes") { SteeringNotes(backstage.notes, note, besideEnabled, writeNote, sendNote, editNote) }
-            item(key = "how-its-going") { HowItsGoingSection(backstage.howItsGoing) }
-            if (backstage.record.isNotEmpty()) item(key = "record") { TheRecord(backstage.record) }
-            if (backstage.offscreen.isNotEmpty()) item(key = "offscreen") {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        SectionLabel("OFF-SCREEN", Modifier.weight(1f))
-                        DayChip(backstage.offscreen.map { it.day }, day) { day = it }
+            Text("Backstage", modifier = Modifier.weight(1f), style = FantasiaType.pathsTitle)
+            Text(
+                "SPOILERS · HIDDEN FROM ${playerCharacter.uppercase(Locale.ROOT)}",
+                style = FantasiaType.meanwhileTag,
+                color = FantasiaCaption,
+                modifier = Modifier.padding(end = 10.dp)
+                    .background(BackstageCard, RoundedCornerShape(8.dp))
+                    .border(1.dp, BackstageLine, RoundedCornerShape(8.dp))
+                    .padding(horizontal = 8.dp, vertical = 3.dp)
+            )
+        }
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
+                .background(BackstageCard, FantasiaShapes.round)
+                .border(1.dp, BackstageLine, FantasiaShapes.round)
+                .padding(3.dp),
+            horizontalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            for (candidate in BackstageTab.entries) {
+                val selected = candidate == tab
+                Box(
+                    Modifier.weight(1f).height(34.dp)
+                        .clip(FantasiaShapes.round)
+                        .background(if (selected) FantasiaAccent else Color.Transparent)
+                        .clickable(role = Role.Tab) { tab = candidate }
+                        .testTag("backstage-tab-${candidate.name.lowercase(Locale.ROOT)}"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        candidate.label,
+                        style = FantasiaType.meta.copy(fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium),
+                        color = if (selected) Color.White else FantasiaSecondary
+                    )
+                }
+            }
+        }
+        HorizontalDivider(color = BackstageLine)
+        if (backstage == null) {
+            Loading(Modifier.weight(1f))
+            return@Column
+        }
+        var day by remember(backstage.offscreen) { mutableStateOf(backstage.offscreen.firstOrNull()?.day) }
+        var memoryFilter by remember { mutableStateOf(MemoryFilter.All) }
+        var showDiagnostics by remember { mutableStateOf(false) }
+
+        LazyColumn(
+            Modifier.weight(1f).testTag("backstage"),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            when (tab) {
+                BackstageTab.Plan -> {
+                    item(key = "writers-room-cta") {
+                        WritersRoomCard(backstage.pendingBriefs, enabled, openDirector)
                     }
-                    backstage.offscreen.firstOrNull { it.day == day }?.items?.forEach { item ->
-                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Text(item.time, modifier = Modifier.width(64.dp), style = FantasiaType.meta, color = FantasiaCaption)
-                            Text(item.what, style = FantasiaType.metadata.copy(lineHeight = 21.sp), color = FantasiaProse)
+                    backstage.outline?.let { outline -> item(key = "outline") { OutlineCard(outline) } }
+                    backstage.director?.let { director -> item(key = "director") { DirectorCard(director) } }
+                    item(key = "brief") { YourBrief(brief, enabled, editBrief) }
+                }
+                BackstageTab.World -> {
+                    if (backstage.offscreen.isNotEmpty()) item(key = "offscreen") {
+                        Column(
+                            Modifier.fillMaxWidth().background(BackstageCard, RoundedCornerShape(16.dp))
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                SectionLabel("OFF-SCREEN", Modifier.weight(1f))
+                                DayChip(backstage.offscreen.map { it.day }, day) { day = it }
+                            }
+                            backstage.offscreen.firstOrNull { it.day == day }?.items?.forEach { item ->
+                                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    Text(item.time, modifier = Modifier.width(64.dp), style = FantasiaType.meta, color = FantasiaCaption)
+                                    Text(item.what, style = FantasiaType.metadata.copy(lineHeight = 21.sp), color = FantasiaProse)
+                                }
+                            }
+                        }
+                    }
+                    if (backstage.threads.isNotEmpty()) item(key = "threads") {
+                        Column(
+                            Modifier.fillMaxWidth().background(BackstageCard, RoundedCornerShape(16.dp))
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            SectionLabel("THREADS")
+                            backstage.threads.forEach { thread -> Named(thread.name, thread.now) }
+                        }
+                    }
+                    backstage.livesByTier.takeIf { it.close.isNotEmpty() || it.movers.isNotEmpty() || it.others.isNotEmpty() }?.let { lives ->
+                        item(key = "lives") { Lives(lives) }
+                    }
+                    if (backstage.offscreen.isEmpty() && backstage.threads.isEmpty() && backstage.livesByTier.close.isEmpty() && backstage.livesByTier.movers.isEmpty()) {
+                        item(key = "world-empty") {
+                            Text("Nothing has moved off-screen yet.", style = FantasiaType.meta, color = FantasiaCaption)
+                        }
+                    }
+                }
+                BackstageTab.Memory -> {
+                    item(key = "memory-filters") {
+                        Row(
+                            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            for (filter in MemoryFilter.entries) {
+                                val active = filter == memoryFilter
+                                Box(
+                                    Modifier.height(32.dp)
+                                        .clip(FantasiaShapes.round)
+                                        .background(if (active) FantasiaAccent else BackstageCard)
+                                        .border(1.dp, if (active) FantasiaAccent else BackstageLine, FantasiaShapes.round)
+                                        .clickable(role = Role.Tab) { memoryFilter = filter }
+                                        .padding(horizontal = 12.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(filter.label, style = FantasiaType.meta, color = if (active) Color.White else FantasiaSecondary)
+                                }
+                            }
+                        }
+                    }
+                    val truth = backstage.truth
+                    if (truth.people.isNotEmpty() || truth.between.isNotEmpty() || truth.truths.isNotEmpty() || truth.rules.isNotEmpty() || truth.names.isNotEmpty()) {
+                        item(key = "truth") { WhatTheStoryKeeps(truth, memoryFilter) }
+                    } else {
+                        item(key = "memory-empty") {
+                            Text("Nothing recorded in Story memory yet.", style = FantasiaType.meta, color = FantasiaCaption)
+                        }
+                    }
+                }
+                BackstageTab.Prefs -> {
+                    item(key = "notes") { SteeringNotes(backstage.notes, note, besideEnabled, writeNote, sendNote, editNote) }
+                    item(key = "taste") {
+                        Column(
+                            Modifier.fillMaxWidth().background(BackstageCard, RoundedCornerShape(16.dp))
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(16.dp)
+                        ) {
+                            Taste("TASTE · THIS STORY", "None yet. Remembered redo directions appear here.",
+                                backstage.taste, besideEnabled, reword = { reword(Scope.Story, it) }, remove = { removeTaste(Scope.Story, it) })
+                            HorizontalDivider(color = BackstageLine)
+                            Taste("YOUR TASTE · ALL STORIES", "None yet. Global preferences across stories appear here.",
+                                backstage.playerTaste, besideEnabled, reword = { reword(Scope.Player, it) }, remove = { removeTaste(Scope.Player, it) },
+                                modifier = Modifier.testTag("player-taste"))
+                        }
+                    }
+                    item(key = "diagnostics") {
+                        Column(
+                            Modifier.fillMaxWidth().background(BackstageCard, RoundedCornerShape(16.dp))
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Row(
+                                Modifier.fillMaxWidth().clickable(role = Role.Button) { showDiagnostics = !showDiagnostics },
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    SectionLabel("DIAGNOSTICS")
+                                    Text(
+                                        if (backstage.record.isEmpty()) "Latency, model health, and Chronicler record"
+                                        else "${backstage.record.size} Scene(s) with dropped items · model health",
+                                        style = FantasiaType.small,
+                                        color = FantasiaCaption
+                                    )
+                                }
+                                FantasiaIcon(
+                                    if (showDiagnostics) FantasiaIconKind.ChevronDown else FantasiaIconKind.ChevronRight,
+                                    Modifier.size(16.dp),
+                                    FantasiaSecondary
+                                )
+                            }
+                            if (showDiagnostics) {
+                                HowItsGoingSection(backstage.howItsGoing)
+                                if (backstage.record.isNotEmpty()) TheRecord(backstage.record)
+                            }
                         }
                     }
                 }
             }
-            if (backstage.threads.isNotEmpty()) item(key = "threads") {
-                // Where each Thread stands, in the Weaver's words: the Mac keeps no measure of how far, so no bar.
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    SectionLabel("THREADS")
-                    backstage.threads.forEach { thread -> Named(thread.name, thread.now) }
+        }
+    }
+}
+
+@Composable private fun WritersRoomCard(pendingBriefs: List<PendingBriefView>, enabled: Boolean, openDirector: () -> Unit) {
+    Column(
+        Modifier.fillMaxWidth().background(BackstageCard, RoundedCornerShape(16.dp))
+            .border(1.dp, FantasiaLine, RoundedCornerShape(16.dp))
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                SectionLabel("WRITERS' ROOM")
+                Text("Discuss direction, pacing, or canon facts with the Director.", style = FantasiaType.caption, color = FantasiaSecondary)
+            }
+            Button(
+                onClick = openDirector,
+                enabled = enabled,
+                modifier = Modifier.height(36.dp),
+                shape = FantasiaShapes.round,
+                contentPadding = PaddingValues(horizontal = 14.dp)
+            ) { Text("Talk to Director", style = FantasiaType.meta, color = Color.White) }
+        }
+        if (pendingBriefs.isNotEmpty()) {
+            HorizontalDivider(color = BackstageLine)
+            Text("PENDING FOR NEXT OUTLINE", style = FantasiaType.meanwhileTag, color = FantasiaLabel)
+            pendingBriefs.forEach { item ->
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(item.summary, style = FantasiaType.metadata.copy(lineHeight = 20.sp), color = FantasiaProse)
+                    item.keepInMind.forEach { bullet ->
+                        Text("· $bullet", style = FantasiaType.small, color = FantasiaSecondary)
+                    }
                 }
             }
-            backstage.livesByTier.takeIf { it.close.isNotEmpty() || it.movers.isNotEmpty() || it.others.isNotEmpty() }?.let { lives ->
-                item(key = "lives") { Lives(lives) }
-            }
-            backstage.director?.let { director -> item(key = "director") { DirectorCard(director) } }
-            backstage.writer?.let { plan -> item(key = "writer") { WriterCard(plan) } }
-            backstage.truth.takeIf { it.people.isNotEmpty() || it.between.isNotEmpty() || it.truths.isNotEmpty() || it.rules.isNotEmpty() || it.names.isNotEmpty() }
-                ?.let { truth -> item(key = "truth") { WhatTheStoryKeeps(truth) } }
-            item(key = "taste") {
-                Taste("TASTE · THIS STORY", "None yet. Remembered redo directions appear here.",
-                    backstage.taste, besideEnabled, reword = { reword(Scope.Story, it) }, remove = { removeTaste(Scope.Story, it) })
-            }
-            item(key = "player-taste") {
-                Taste("YOUR TASTE · ALL STORIES", "None yet. Global preferences across stories appear here.",
-                    backstage.playerTaste, besideEnabled, reword = { reword(Scope.Player, it) }, remove = { removeTaste(Scope.Player, it) },
-                    modifier = Modifier.testTag("player-taste"))
-            }
         }
+    }
+}
+
+@Composable private fun CollapsibleSubSection(
+    title: String,
+    count: Int,
+    initiallyOpen: Boolean = false,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    var expanded by remember { mutableStateOf(initiallyOpen) }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            Modifier.fillMaxWidth().padding(top = 6.dp).clickable(role = Role.Button) { expanded = !expanded },
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text("$title ($count)", style = FantasiaType.sectionLabel.copy(fontSize = 11.sp), color = FantasiaCaption)
+            FantasiaIcon(
+                if (expanded) FantasiaIconKind.ChevronDown else FantasiaIconKind.ChevronRight,
+                Modifier.size(14.dp),
+                FantasiaCaption
+            )
+        }
+        if (expanded) Column(verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
     }
 }
 
@@ -263,48 +483,53 @@ private val PurpleGround = Color(0xFF2B2342)
                 }
             }
             if (act.relationships.isNotEmpty()) {
-                SubLabel("BY THE END OF ${act.title.uppercase(Locale.ROOT)}")
-                act.relationships.forEach { Named(it.people.joinToString(" & "), it.byEnd) }
+                CollapsibleSubSection("BY THE END OF ${act.title.uppercase(Locale.ROOT)}", act.relationships.size) {
+                    act.relationships.forEach { Named(it.people.joinToString(" & "), it.byEnd) }
+                }
             }
             if (act.intentions.isNotEmpty()) {
-                SubLabel("WHAT EACH PURSUES")
-                act.intentions.forEach { intention ->
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        WhoLine(intention.who, intention.pursues)
-                        if (intention.heading.isNotEmpty()) Text("Heading: ${intention.heading}", style = FantasiaType.small, color = FantasiaCaption)
+                CollapsibleSubSection("WHAT EACH PURSUES", act.intentions.size) {
+                    act.intentions.forEach { intention ->
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            WhoLine(intention.who, intention.pursues)
+                            if (intention.heading.isNotEmpty()) Text("Heading: ${intention.heading}", style = FantasiaType.small, color = FantasiaCaption)
+                        }
                     }
                 }
             }
             if (act.movers.isNotEmpty()) {
-                SubLabel("DRIVING THE WORLD")
-                act.movers.forEach { WhoLine(it.who, it.doing) }
+                CollapsibleSubSection("DRIVING THE WORLD", act.movers.size) {
+                    act.movers.forEach { WhoLine(it.who, it.doing) }
+                }
             }
         }
         if (outline.setups.isNotEmpty()) {
-            SubLabel("SETUPS")
-            outline.setups.forEach { setup ->
-                val (label, ink, ground) = when (setup.state) {
-                    SetupState.Waiting -> Triple("WAITING", FantasiaRumour, FantasiaRumourGround)
-                    SetupState.Paid -> Triple("PAID", FantasiaSeen, FantasiaSeenGround)
-                    SetupState.Dropped -> Triple("DROPPED", FantasiaCaption, FantasiaRaised)
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Top) {
-                    Tag(label, ink, ground)
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(setup.what, style = FantasiaType.metadata.copy(lineHeight = 20.sp), color = if (setup.state == SetupState.Waiting) FantasiaProse else FantasiaCaption)
-                        val payoff = when (setup.state) { SetupState.Waiting -> "pays off: "; SetupState.Paid -> "paid off: "; SetupState.Dropped -> "was to pay off: " } + setup.payoff
-                        Text(listOfNotNull(setup.planted, payoff).joinToString(" · "), style = FantasiaType.small, color = FantasiaCaption)
+            CollapsibleSubSection("SETUPS", outline.setups.size) {
+                outline.setups.forEach { setup ->
+                    val (label, ink, ground) = when (setup.state) {
+                        SetupState.Waiting -> Triple("WAITING", FantasiaRumour, FantasiaRumourGround)
+                        SetupState.Paid -> Triple("PAID", FantasiaSeen, FantasiaSeenGround)
+                        SetupState.Dropped -> Triple("DROPPED", FantasiaCaption, FantasiaRaised)
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Top) {
+                        Tag(label, ink, ground)
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(setup.what, style = FantasiaType.metadata.copy(lineHeight = 20.sp), color = if (setup.state == SetupState.Waiting) FantasiaProse else FantasiaCaption)
+                            val payoff = when (setup.state) { SetupState.Waiting -> "pays off: "; SetupState.Paid -> "paid off: "; SetupState.Dropped -> "was to pay off: " } + setup.payoff
+                            Text(listOfNotNull(setup.planted, payoff).joinToString(" · "), style = FantasiaType.small, color = FantasiaCaption)
+                        }
                     }
                 }
             }
         }
         if (outline.later.isNotEmpty()) {
-            SubLabel("AFTER THIS")
-            outline.later.forEach { act ->
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Top) {
-                    if (act.detail == Detail.Outlined) Tag("OUTLINED", FantasiaPressed, PurpleGround) else Tag("SKETCHED", FantasiaSecondary, FantasiaRaised)
-                    Named(act.title, listOf(act.question, act.buildsTo.takeIf { it.isNotEmpty() }?.let { "Builds to ${it.trimEnd('.')}." })
-                        .filterNotNull().filter { it.isNotEmpty() }.joinToString(" "))
+            CollapsibleSubSection("AFTER THIS", outline.later.size) {
+                outline.later.forEach { act ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Top) {
+                        if (act.detail == Detail.Outlined) Tag("OUTLINED", FantasiaPressed, PurpleGround) else Tag("SKETCHED", FantasiaSecondary, FantasiaRaised)
+                        Named(act.title, listOf(act.question, act.buildsTo.takeIf { it.isNotEmpty() }?.let { "Builds to ${it.trimEnd('.')}." })
+                            .filterNotNull().filter { it.isNotEmpty() }.joinToString(" "))
+                    }
                 }
             }
         }
@@ -313,8 +538,9 @@ private val PurpleGround = Color(0xFF2B2342)
             append(outline.ending)
         }, style = FantasiaType.meta.copy(lineHeight = 19.5.sp), color = FantasiaSecondary)
         if (outline.lookedUp.isNotEmpty()) {
-            SubLabel("LOOKED UP")
-            outline.lookedUp.forEach { Text(it, style = FantasiaType.meta.copy(lineHeight = 19.sp), color = FantasiaSecondary) }
+            CollapsibleSubSection("LOOKED UP", outline.lookedUp.size) {
+                outline.lookedUp.forEach { Text(it, style = FantasiaType.meta.copy(lineHeight = 19.sp), color = FantasiaSecondary) }
+            }
         }
     }
 }
@@ -376,7 +602,11 @@ private val PurpleGround = Color(0xFF2B2342)
                 }
             }
         }
-        if (lives.others.isNotEmpty()) Text("Also living their lives: ${lives.others.joinToString(", ")}.", style = FantasiaType.meta.copy(lineHeight = 19.sp), color = FantasiaSecondary)
+        if (lives.others.isNotEmpty()) {
+            CollapsibleSubSection("OTHERS LIVING THEIR LIVES", lives.others.size) {
+                Text(lives.others.joinToString(", ") + ".", style = FantasiaType.meta.copy(lineHeight = 19.sp), color = FantasiaSecondary)
+            }
+        }
     }
 }
 
@@ -399,10 +629,10 @@ internal fun sourceLine(source: SourceRow): String = "from ${source.sceneNumber?
  * things stand between two people with their keepsakes, what is true now with its terms, deadline and who knows (an
  * item that ended kept, and said as ended), the Rules and the Names, each with where it came from.
  */
-@Composable private fun WhatTheStoryKeeps(truth: TruthView) {
+@Composable private fun WhatTheStoryKeeps(truth: TruthView, filter: MemoryFilter = MemoryFilter.All) {
+    var showEnded by remember { mutableStateOf(false) }
     Column(Modifier.testTag("truth"), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        SectionLabel("WHAT THE STORY KEEPS")
-        if (truth.people.isNotEmpty()) {
+        if ((filter == MemoryFilter.All || filter == MemoryFilter.People) && truth.people.isNotEmpty()) {
             SubLabel("WHO THEY ARE NOW")
             truth.people.forEach { person ->
                 Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -412,7 +642,7 @@ internal fun sourceLine(source: SourceRow): String = "from ${source.sceneNumber?
                 }
             }
         }
-        if (truth.between.isNotEmpty()) {
+        if ((filter == MemoryFilter.All || filter == MemoryFilter.Between) && truth.between.isNotEmpty()) {
             SubLabel("BETWEEN TWO PEOPLE")
             truth.between.forEach { between ->
                 Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -427,27 +657,23 @@ internal fun sourceLine(source: SourceRow): String = "from ${source.sceneNumber?
                 }
             }
         }
-        if (truth.truths.isNotEmpty()) {
+        if ((filter == MemoryFilter.All || filter == MemoryFilter.Truths) && truth.truths.isNotEmpty()) {
+            val openTruths = truth.truths.filter { it.ended == null }
+            val endedTruths = truth.truths.filter { it.ended != null }
             SubLabel("WHAT IS TRUE")
-            truth.truths.forEach { item ->
-                val ended = item.ended
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Top) {
-                    if (ended == null) Tag(item.kind.value.uppercase(Locale.ROOT), FantasiaPressed, PurpleGround)
-                    else Tag(item.kind.value.uppercase(Locale.ROOT), FantasiaSecondary, FantasiaRaised)
-                    Column(Modifier.testTag("truth-${item.what}"), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text(item.what, style = FantasiaType.metadata.copy(fontWeight = FontWeight.SemiBold,
-                            textDecoration = if (ended != null) TextDecoration.LineThrough else null), color = if (ended != null) FantasiaCaption else FantasiaText)
-                        // Kept, never deleted: an item that ended says when (openspec the-truth: Nothing is deleted).
-                        ended?.let { Text(it.replaceFirstChar(Char::uppercase), style = FantasiaType.small, color = FantasiaSecondary) }
-                        item.terms.forEach { term -> Text("· $term", style = FantasiaType.meta.copy(lineHeight = 19.sp), color = FantasiaProse) }
-                        item.dueLabel?.let { Text(it, style = FantasiaType.small, color = FantasiaRumour) }
-                        if (item.knownTo.isNotEmpty()) Text("Known to ${item.knownTo.joinToString(", ")}", style = FantasiaType.small, color = FantasiaCaption)
-                        Sources(item.sources)
-                    }
+            openTruths.forEach { item -> TruthItemRow(item) }
+            if (endedTruths.isNotEmpty()) {
+                TextButton(onClick = { showEnded = !showEnded }, contentPadding = PaddingValues(horizontal = 4.dp)) {
+                    Text(
+                        if (showEnded) "Hide ended (${endedTruths.size})" else "Show ended (${endedTruths.size})",
+                        style = FantasiaType.meta,
+                        color = FantasiaCaption
+                    )
                 }
+                if (showEnded) endedTruths.forEach { item -> TruthItemRow(item) }
             }
         }
-        if (truth.rules.isNotEmpty()) {
+        if ((filter == MemoryFilter.All || filter == MemoryFilter.Rules) && truth.rules.isNotEmpty()) {
             SubLabel("RULES")
             truth.rules.forEach { rule ->
                 Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -456,7 +682,7 @@ internal fun sourceLine(source: SourceRow): String = "from ${source.sceneNumber?
                 }
             }
         }
-        if (truth.names.isNotEmpty()) {
+        if ((filter == MemoryFilter.All || filter == MemoryFilter.Names) && truth.names.isNotEmpty()) {
             SubLabel("NAMES")
             truth.names.forEach { name ->
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Top) {
@@ -472,6 +698,23 @@ internal fun sourceLine(source: SourceRow): String = "from ${source.sceneNumber?
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable private fun TruthItemRow(item: Truth) {
+    val ended = item.ended
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Top) {
+        if (ended == null) Tag(item.kind.value.uppercase(Locale.ROOT), FantasiaPressed, PurpleGround)
+        else Tag(item.kind.value.uppercase(Locale.ROOT), FantasiaSecondary, FantasiaRaised)
+        Column(Modifier.testTag("truth-${item.what}"), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(item.what, style = FantasiaType.metadata.copy(fontWeight = FontWeight.SemiBold,
+                textDecoration = if (ended != null) TextDecoration.LineThrough else null), color = if (ended != null) FantasiaCaption else FantasiaText)
+            ended?.let { Text(it.replaceFirstChar(Char::uppercase), style = FantasiaType.small, color = FantasiaSecondary) }
+            item.terms.forEach { term -> Text("· $term", style = FantasiaType.meta.copy(lineHeight = 19.sp), color = FantasiaProse) }
+            item.dueLabel?.let { Text(it, style = FantasiaType.small, color = FantasiaRumour) }
+            if (item.knownTo.isNotEmpty()) Text("Known to ${item.knownTo.joinToString(", ")}", style = FantasiaType.small, color = FantasiaCaption)
+            Sources(item.sources)
         }
     }
 }
@@ -660,42 +903,6 @@ internal fun editorLine(going: HowItsGoing): String {
                     }, style = FantasiaType.metadata.copy(lineHeight = 20.sp), color = FantasiaProse)
                     Text(lead.label, style = FantasiaType.small, color = FantasiaCaption)
                 }
-            }
-        }
-    }
-}
-
-@Composable private fun WriterCard(plan: WriterPlan) {
-    Column(Modifier.fillMaxWidth().background(BackstageCard, RoundedCornerShape(16.dp)).padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            SectionLabel("THE WRITER · THIS SCENE", Modifier.weight(1f))
-            plan.call?.let { call ->
-                val (label, color) = when (call) {
-                    SceneCall.Continue -> "GOING ON" to FantasiaSecondary
-                    SceneCall.Land -> "LANDING" to FantasiaRumour
-                }
-                Text(label, style = FantasiaType.meanwhileTag, color = color,
-                    modifier = Modifier.background(FantasiaRumourGround, RoundedCornerShape(8.dp)).padding(horizontal = 8.dp, vertical = 2.dp))
-            }
-        }
-        plan.purpose?.let { Text(it, style = FantasiaType.metadata.copy(lineHeight = 21.sp), color = FantasiaProse) }
-        plan.beats.forEach { beat ->
-            val (mark, markColor, textColor) = when (beat.status) {
-                BeatStatus.Done -> Triple("✓", FantasiaCaption, FantasiaCaption)
-                BeatStatus.InPlay -> Triple("●", FantasiaRumour, FantasiaText)
-                BeatStatus.Pending -> Triple("○", FantasiaCaption, FantasiaSecondary)
-                BeatStatus.Skipped -> Triple("–", FantasiaDisabled, FantasiaDisabled)
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(mark, style = FantasiaType.meta, color = markColor)
-                Text(beat.text, style = FantasiaType.meta, color = textColor)
-            }
-        }
-        plan.exit?.let { exit ->
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("○", style = FantasiaType.meta, color = FantasiaCaption)
-                Text("Out: $exit", style = FantasiaType.meta, color = FantasiaCaption)
             }
         }
     }

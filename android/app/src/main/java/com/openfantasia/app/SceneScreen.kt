@@ -595,24 +595,77 @@ class SceneScrollState(val list: LazyListState) {
     }
 }
 
-@Composable fun ReplyFailure(state: FantasiaState, retry: (ModelChoice?) -> Unit, loadModels: () -> Unit = {}) {
-    val turn = state.scene?.turn ?: return
+@Composable fun ReplyFailure(
+    state: FantasiaState,
+    retry: (ModelChoice?) -> Unit,
+    loadModels: () -> Unit = {},
+    discardMove: (() -> Unit)? = null,
+    editMove: ((String, String) -> Unit)? = null
+) {
+    val scene = state.scene ?: return
+    val turn = scene.turn
     val stopped = turn.reason == "Stopped."
+    val unansweredMove = scene.exchanges.lastOrNull()?.takeIf { it.reply == null || it.reply.entryID == STREAMING_ENTRY_ID }?.move
+    var editing by remember(unansweredMove?.entryID) { mutableStateOf(false) }
+    val actionEnabled = state.reachable && !state.sending && !state.waiting && state.problem?.needsUpdate != true
     StoryFailure(
         title = if (stopped) "Reply stopped" else "The Reply could not be written",
-        reason = if (stopped) "Your Move is kept — retry or try another model." else turn.reason.orEmpty(),
+        reason = if (stopped) "Your Move is kept — retry, edit it, or discard it cleanly." else turn.reason.orEmpty(),
         traceID = turn.traceID, retry = retry,
-        retryEnabled = state.reachable && !state.sending && !state.waiting && state.problem?.needsUpdate != true,
-        another = "Write it with another model", models = state.models, loadModels = loadModels
+        retryEnabled = actionEnabled,
+        another = "Write it with another model", models = state.models, loadModels = loadModels,
+        extraActions = if (unansweredMove != null && (discardMove != null || editMove != null)) {
+            {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (editMove != null) {
+                        OutlinedButton(
+                            onClick = { editing = true },
+                            enabled = actionEnabled,
+                            modifier = Modifier.height(40.dp).testTag("failure-edit-move"),
+                            shape = FantasiaShapes.round,
+                            border = BorderStroke(1.dp, FantasiaStrongLine),
+                            contentPadding = PaddingValues(horizontal = 14.dp)
+                        ) { Text("Edit & resend", style = FantasiaType.meta, color = if (actionEnabled) FantasiaText else FantasiaDisabled) }
+                    }
+                    if (discardMove != null) {
+                        OutlinedButton(
+                            onClick = discardMove,
+                            enabled = actionEnabled,
+                            modifier = Modifier.height(40.dp).testTag("failure-discard-move"),
+                            shape = FantasiaShapes.round,
+                            border = BorderStroke(1.dp, FantasiaStrongLine),
+                            contentPadding = PaddingValues(horizontal = 14.dp)
+                        ) { Text("Discard move", style = FantasiaType.meta, color = if (actionEnabled) FantasiaSecondary else FantasiaDisabled) }
+                    }
+                }
+            }
+        } else null
     )
+    if (editing && unansweredMove != null && editMove != null) {
+        EditSheet(
+            Editing(unansweredMove.entryID, unansweredMove.text, isMove = true, latest = true),
+            enabled = actionEnabled,
+            onDismiss = { editing = false }
+        ) { words -> editing = false; editMove(unansweredMove.entryID, words) }
+    }
 }
 
 /**
  * What failed, in words, with Retry and Another model beside it (SceneFailed.dc.html; openspec presence: Nothing fails
  * silently). Another model opens the picker in a sheet titled [another]; choosing one retries on it for this one try.
  */
-@Composable internal fun StoryFailure(title: String, reason: String, traceID: String?, retry: (ModelChoice?) -> Unit,
-    retryEnabled: Boolean, modifier: Modifier = Modifier, another: String, models: ModelsView?, loadModels: () -> Unit) {
+@Composable internal fun StoryFailure(
+    title: String,
+    reason: String,
+    traceID: String?,
+    retry: (ModelChoice?) -> Unit,
+    retryEnabled: Boolean,
+    modifier: Modifier = Modifier,
+    another: String,
+    models: ModelsView?,
+    loadModels: () -> Unit,
+    extraActions: (@Composable () -> Unit)? = null
+) {
     var choosing by remember { mutableStateOf(false) }
     Surface(modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Assertive }, shape = FantasiaShapes.card,
         color = FantasiaFailureSurface, border = BorderStroke(1.dp, FantasiaFailureLine)) {
@@ -631,6 +684,7 @@ class SceneScrollState(val list: LazyListState) {
                     FantasiaIcon(FantasiaIconKind.ChevronDown, Modifier.size(14.dp), if (retryEnabled) FantasiaText else FantasiaDisabled)
                 }
             }
+            extraActions?.invoke()
             traceID?.let { Text("Trace $it", color = FantasiaCaption, style = FantasiaType.small) }
         }
     }

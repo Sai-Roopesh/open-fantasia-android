@@ -35,12 +35,14 @@ describe("the Paths screen", () => {
     expect(screen.rows).toEqual([
       { kind: "scenes", depth: 0, label: expect.stringMatching(/^Scenes 1 – 2 · Saturday \d+:\d\d [ap]m$/), title: null, path: null },
       { kind: "fork", depth: 0, label: `Scene 3 · ${third.at_label}`, title: third.title, path: null },
-      { kind: "path", depth: 1, label: "MAIN · YOU ARE HERE", title: null, path: {
+      { kind: "path", depth: 1, label: "MAIN · YOU ARE HERE", title: null, path: expect.objectContaining({
         id: main.id, label: "MAIN · YOU ARE HERE", title: `Scene 3 · ${third.title}`, detail: expect.stringMatching(/^3 Scenes · Saturday /),
-        current: true, played_at: expect.any(String), can_delete: false } },
-      { kind: "path", depth: 1, label: "FROM SCENE 3 · TRIED ANOTHER WAY", title: null, path: {
+        current: true, played_at: expect.any(String), can_delete: false, origin: "main", archived: false,
+        latest_snippet: expect.any(String) }) },
+      { kind: "path", depth: 1, label: "FROM SCENE 3 · TRIED ANOTHER WAY", title: null, path: expect.objectContaining({
         id: tried.id, label: "FROM SCENE 3 · TRIED ANOTHER WAY", title: `Scene 3 · ${third.title}`, detail: expect.stringMatching(/^1 Scene · Saturday /),
-        current: false, played_at: expect.any(String), can_delete: true } }
+        current: false, played_at: expect.any(String), can_delete: true, origin: "tried", archived: false,
+        fork_scene: `Scene 3 · ${third.title}`, fork_snippet: "I follow the lantern down to the forest." }) }
     ]);
     expect(screen).toMatchObject({ story_id: storyId, clearable: 0, trace_id: "trace-paths" });
 

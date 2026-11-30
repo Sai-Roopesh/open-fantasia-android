@@ -63,8 +63,10 @@ interface FantasiaLink {
     suspend fun react(storyID: String, request: ReactionRequest): Accepted = throw LinkFailure("Reactions are not on this link")
     /** Writes a failed Reply again, or goes on with a Scene's end from the step it stopped at. */
     suspend fun retry(storyID: String, request: RetryRequest): TurnAccepted
-    /** Stops an in-flight Reply cleanly without losing the player's Move. */
+    /** Stops an in-flight Reply atomically without losing the player's Move. */
     suspend fun cancelReply(storyID: String): Accepted = throw LinkFailure("Stopping a Reply is not on this link")
+    /** Discards an unanswered/interrupted Move (or cancels an interrupted Redo) without creating a dead branch. */
+    suspend fun discardMove(storyID: String, request: DiscardMoveRequest): DiscardMoveResponse = throw LinkFailure("Discarding a Move is not on this link")
     // The Models screen (openspec outside-the-scene: One Models screen). A link that does not reach a Mac has none.
     suspend fun models(): ModelsView = throw LinkFailure("Models are not on this link")
     suspend fun setJobModel(job: ModelJob, request: SetJobModelRequest): ModelsView = throw LinkFailure("Models are not on this link")

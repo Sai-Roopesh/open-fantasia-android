@@ -755,17 +755,52 @@ class FantasiaModel(private val link: FantasiaLink, private val previouslyStore:
     /** Sets a Story's own Actor, or null for the one its Story File names. */
     fun setActor(storyID: String, choice: ModelChoice?) = changeModels { link.setActor(storyID, SetActorRequest(model = choice)) }
 
-    /** Stops an in-flight Reply cleanly; leaves the player's Move intact for Retry, Another model, or Edit. */
+    /** Stops an in-flight Reply atomically and refreshes the Scene so headEntryID and controls stay synchronized. */
     fun cancelReply() {
         val state = mutable.value
         val scene = state.scene ?: return
         if (!state.replyComing || state.sending || !state.reachable || state.problem?.needsUpdate == true) return
         mutable.update { it.copy(sending = true, problem = null) }
         viewModelScope.launch {
-            try { link.cancelReply(scene.storyID) }
-            catch (e: CancellationException) { throw e }
-            catch (e: Exception) { showProblem(e) }
-            finally { mutable.update { it.copy(sending = false) } }
+            try {
+                link.cancelReply(scene.storyID)
+                val fresh = link.scene(scene.storyID)
+                pendingMoveID = null
+                mutable.update { it.copy(scene = visibleScene(fresh), waiting = false) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                showProblem(e)
+            } finally {
+                mutable.update { it.copy(sending = false) }
+            }
+        }
+    }
+
+    /** Discards an unanswered/stopped Move (or cancels an interrupted Redo) without spawning a dead branch, restoring its text to the composer. */
+    fun discardMove() {
+        val state = mutable.value
+        val scene = state.scene ?: return
+        if (!state.canChangePath) return
+        mutable.update { it.copy(sending = true, problem = null) }
+        viewModelScope.launch {
+            try {
+                val result = link.discardMove(scene.storyID, DiscardMoveRequest(after = scene.headEntryID))
+                val fresh = link.scene(scene.storyID)
+                pendingMoveID = null
+                mutable.update { current ->
+                    val restored = result.discardedText?.takeIf { it.isNotBlank() }?.let { text ->
+                        if (current.draft.isBlank()) text else "$text\n${current.draft}"
+                    } ?: current.draft
+                    current.copy(scene = visibleScene(fresh), draft = restored, waiting = false)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                showProblem(e)
+            } finally {
+                mutable.update { it.copy(sending = false) }
+            }
         }
     }
 
