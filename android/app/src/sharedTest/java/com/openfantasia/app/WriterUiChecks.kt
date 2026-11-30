@@ -174,13 +174,11 @@ open class WriterUiChecks {
         openScene()
         compose.onNodeWithText("Redo").assertIsEnabled().performClick()
         compose.onNodeWithText("Redo this Reply").assertIsDisplayed()
-        compose.onNodeWithText("A Direction steers the new Reply. It never appears in the Story.").assertIsDisplayed()
-        compose.onNodeWithText("Directions are saved for future replies. Edit or archive them in Backstage.").assertIsDisplayed()
         compose.onNodeWithTag("redo-sheet").assertIsDisplayed()
         compose.preview("Redo")
         val direction = "you're leaning too much into Ron, move on"
         compose.onNodeWithTag("redo-direction").performTextInput(direction)
-        compose.onNodeWithText("Remember this").assertDoesNotExist()
+        compose.onNodeWithTag("redo-remember").assertIsEnabled().assertIsOff()
         compose.onNodeWithTag("confirm-redo").performClick()
         compose.runOnIdle {
             assertEquals(RedoRequest(after = "reply", direction = direction, remember = false), link.redos.single())
@@ -327,12 +325,16 @@ open class WriterUiChecks {
     fun rememberThisWaitsForADirection() {
         openScene()
         compose.onNodeWithText("Redo").performClick()
-        compose.onNodeWithText("Remember this").assertDoesNotExist()
-        compose.onNodeWithText("Directions are saved for future replies. Edit or archive them in Backstage.").assertIsDisplayed()
+        compose.onNodeWithTag("redo-remember").assertIsNotEnabled().assertIsOff()
         compose.onNodeWithTag("redo-direction").performTextInput("less Ron")
+        compose.onNodeWithTag("redo-remember").assertIsEnabled().assertIsOff().performClick()
+        compose.onNodeWithTag("redo-remember").assertIsOn()
         compose.onNodeWithTag("confirm-redo").assertIsEnabled()
         compose.onNodeWithTag("redo-direction").performTextClearance()
+        compose.onNodeWithTag("redo-remember").assertIsNotEnabled()
         compose.onNodeWithTag("confirm-redo").assertIsEnabled()
+        compose.onNodeWithTag("confirm-redo").performClick()
+        compose.runOnIdle { assertEquals(RedoRequest(after = "reply", direction = null, remember = false), link.redos.single()) }
     }
 
     fun redoWithoutDirectionAndCancelling() {

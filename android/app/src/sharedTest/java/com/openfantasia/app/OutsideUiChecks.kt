@@ -12,6 +12,9 @@ open class OutsideUiChecks : WorldUiChecks() {
         compose.onNodeWithTag("backstage").performScrollToNode(hasText(text))
         return compose.onNodeWithText(text)
     }
+    private fun backstageTab(tab: String) {
+        compose.onNodeWithTag("backstage-tab-$tab").performClick()
+    }
     // WHEN the player opens the Journal and taps Scene 3
     // THEN Scene 3 is shown in full
     fun readingBack() {
@@ -40,7 +43,8 @@ open class OutsideUiChecks : WorldUiChecks() {
     fun quirrellsNights() {
         openScene()
         compose.onNodeWithContentDescription("Backstage").performClick()
-        compose.onNodeWithText("Spoilers · hidden from Roopesh and never shown in the Story.").assertIsDisplayed()
+        compose.onNodeWithText("SPOILERS · HIDDEN FROM ROOPESH").assertIsDisplayed()
+        backstageTab("world")
         backstage("OFF-SCREEN").assertIsDisplayed()
         backstage("Saturday").assertIsDisplayed()
         backstage("11:50 pm").assertIsDisplayed()
@@ -49,15 +53,13 @@ open class OutsideUiChecks : WorldUiChecks() {
         backstage("THREADS").assertIsDisplayed()
         backstage("Quirrell has tried the wards twice and scorched the door").assertIsDisplayed()
         backstage("LIVES").assertIsDisplayed()
-        backstage("THE WRITER · THIS SCENE").assertIsDisplayed()
-        compose.onNodeWithText("LANDING").assertIsDisplayed()
-        backstage("Out: she goes up to bed, or asks him to come and look.").assertIsDisplayed()
-        backstage("TASTE · THIS STORY").assertIsDisplayed()
         compose.preview("Backstage")
         // Another day, from the day's chip.
         backstage("Saturday").performClick()
         compose.onNodeWithText("Friday").performClick()
         backstage("Hagrid's lantern stops at the edge of the forest.").assertIsDisplayed()
+        backstageTab("prefs")
+        backstage("TASTE · THIS STORY").assertIsDisplayed()
     }
 
     // GIVEN Taste has the line "keep Ron in the background"
@@ -66,6 +68,7 @@ open class OutsideUiChecks : WorldUiChecks() {
     fun deletingALesson() {
         openScene()
         compose.onNodeWithContentDescription("Backstage").performClick()
+        backstageTab("prefs")
         backstage("Keep Ron in the background unless he's needed.").assertIsDisplayed()
         compose.onAllNodesWithContentDescription("Delete this line")[1].performClick()
         compose.runOnIdle {
@@ -98,10 +101,12 @@ open class OutsideUiChecks : WorldUiChecks() {
             RecordRow(sceneNumber = 11, sceneTitle = "Twenty-nine minutes", dropped = listOf("moments[2]: none of its words are on the page"))))
         openScene()
         compose.onNodeWithContentDescription("Backstage").performClick()
+        backstageTab("prefs")
+        backstage("DIAGNOSTICS").performClick()
         backstage("THE RECORD").assertIsDisplayed()
         backstage("Scene 11 · Twenty-nine minutes").assertIsDisplayed()
-        compose.onNodeWithText("Recorded without one part: moments[2]: none of its words are on the page").assertIsDisplayed()
-        compose.onNodeWithText("Shown only for Scenes recorded with a part left out.").assertIsDisplayed()
+        backstage("Recorded without one part: moments[2]: none of its words are on the page").assertIsDisplayed()
+        backstage("Shown only for Scenes recorded with a part left out.").assertIsDisplayed()
         compose.preview("Backstage · The record")
         compose.onNodeWithText("Retry").assertDoesNotExist()
     }
@@ -113,6 +118,8 @@ open class OutsideUiChecks : WorldUiChecks() {
     fun howItsGoing() {
         openScene()
         compose.onNodeWithContentDescription("Backstage").performClick()
+        backstageTab("prefs")
+        backstage("DIAGNOSTICS").performClick()
         backstage("HOW IT'S GOING").assertIsDisplayed()
         backstage("2 min 40").assertIsDisplayed()
         compose.onNodeWithText("a Scene's end, lately").assertIsDisplayed()
@@ -177,7 +184,9 @@ open class OutsideUiChecks : WorldUiChecks() {
     fun nothingMissingFromTheRecord() {
         openScene()
         compose.onNodeWithContentDescription("Backstage").performClick()
+        backstageTab("prefs")
         backstage("TASTE · THIS STORY").assertIsDisplayed()
+        backstage("DIAGNOSTICS").performClick()
         compose.onNodeWithText("THE RECORD").assertDoesNotExist()
     }
 
@@ -210,8 +219,10 @@ open class OutsideUiChecks : WorldUiChecks() {
     fun noDirectorBeforeHePlans() {
         openScene()
         compose.onNodeWithContentDescription("Backstage").performClick()
-        backstage("TASTE · THIS STORY").assertIsDisplayed()
+        backstage("WRITERS' ROOM").assertIsDisplayed()
         compose.onNodeWithText("THE DIRECTOR").assertDoesNotExist()
+        backstageTab("prefs")
+        backstage("TASTE · THIS STORY").assertIsDisplayed()
     }
 
     // The Outline, as Backstage.dc.html draws it (the-outline: The player sees and steers the Outline): the current Act's
@@ -230,27 +241,32 @@ open class OutsideUiChecks : WorldUiChecks() {
             SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Done")).assertIsDisplayed()
         backstage("Draconia's flying test, her father in the stands").assert(
             SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "To come")).assertIsDisplayed()
-        backstage("BY THE END OF YEAR ONE").assertIsDisplayed()
+        backstage("BY THE END OF YEAR ONE (1)").performClick()
         backstage("Draconia & Hermione").assertIsDisplayed()
         backstage("Rivals who would fight for each other.").assertIsDisplayed()
+        backstage("WHAT EACH PURSUES (1)").performClick()
         backstage("Heading: Toward breaking with him").assertIsDisplayed()
-        backstage("DRIVING THE WORLD").assertIsDisplayed()
+        backstage("DRIVING THE WORLD (1)").performClick()
+        backstage("SETUPS (2)").performClick()
         backstage("WAITING").assertIsDisplayed()
         backstage("Nine dementors missing from Azkaban").assertIsDisplayed()
         backstage("Scene 12 · pays off: in June, at the Stone").assertIsDisplayed()
         backstage("DROPPED").assertIsDisplayed()
+        backstage("AFTER THIS (2)").performClick()
         backstage("OUTLINED").assertIsDisplayed()
         backstage("Does the betrothal hold? Builds to the Chamber.").assertIsDisplayed()
         backstage("SKETCHED").assertIsDisplayed()
-        backstage("LOOKED UP").assertIsDisplayed()
+        backstage("LOOKED UP (1)").performClick()
         backstage("The Philosopher's Stone, chapters 13 to 17: the Stone's protections").assertIsDisplayed()
         compose.preview("Backstage · The Outline")
-        // Lives by tier: the close in full, the movers, and everyone else in a line.
+        // Lives by tier: the close in full, the movers, and everyone else in a collapsible list on World tab.
+        backstageTab("world")
         backstage("LIVES").assertIsDisplayed()
         backstage("CLOSE TO THE STORY").assertIsDisplayed()
         backstage("MOVING THE WORLD").assertIsDisplayed()
         backstage("Wants: The Seeker's place, with her father watching. · Heading: Toward breaking with him.").assertIsDisplayed()
-        backstage("Also living their lives: Pansy Parkinson, Crabbe and Goyle.").assertIsDisplayed()
+        backstage("OTHERS LIVING THEIR LIVES (2)").performClick()
+        backstage("Pansy Parkinson, Crabbe and Goyle.").assertIsDisplayed()
     }
 
     // WHEN the player writes the note "Year One ends with Draconia breaking from her father"
@@ -261,6 +277,7 @@ open class OutsideUiChecks : WorldUiChecks() {
         val note = "Year One ends with Draconia breaking from her father"
         openScene()
         compose.onNodeWithContentDescription("Backstage").performClick()
+        backstageTab("prefs")
         backstage("YOUR DIRECTIONS").assertIsDisplayed()
         compose.onNodeWithTag("add-note").assertIsNotEnabled()
         compose.onNodeWithTag("note-field").performTextInput(note)
@@ -282,18 +299,20 @@ open class OutsideUiChecks : WorldUiChecks() {
         }
         compose.onNodeWithContentDescription("Back to the Scene").performClick()
         compose.onNodeWithContentDescription("Backstage").performClick()
-        backstage(note)
-        compose.onNode(hasText(note) and hasText("Active · guides future replies")).assertIsDisplayed()
         backstage("Builds to Draconia breaking from her father, in June.").assertIsDisplayed()
         backstage("Draconia breaks from her father in front of the school").assertIsDisplayed()
         backstage("Revised after Scene 14, deeply").assertIsDisplayed()
+        backstageTab("prefs")
+        backstage(note)
+        compose.onNode(hasText(note) and hasText("Active · guides future replies")).assertIsDisplayed()
     }
 
-    // A note can be taken back: ✕ deletes it.
+    // A note can be taken back: Archive / Restore toggles active state.
     fun deletingANote() {
         link.backstageView = link.backstageView.copy(notes = listOf(SteeringNote(id = "rival", text = "Keep Hermione a rival this year.", writtenAt = "2026-10-14T21:00:00Z", answered = false)))
         openScene()
         compose.onNodeWithContentDescription("Backstage").performClick()
+        backstageTab("prefs")
         backstage("Keep Hermione a rival this year.")
         compose.onNodeWithText("Archive").performClick()
         compose.runOnIdle { assertEquals("rival", link.noteEdits.single().first); assertEquals(false, link.noteEdits.single().second.active) }
@@ -307,14 +326,16 @@ open class OutsideUiChecks : WorldUiChecks() {
     fun whereItCameFrom() {
         openScene()
         compose.onNodeWithContentDescription("Backstage").performClick()
-        backstage("WHAT THE STORY KEEPS").assertIsDisplayed()
+        backstageTab("memory")
+        backstage("WHAT IS TRUE").assertIsDisplayed()
         backstage("The contract").assertIsDisplayed()
         val made = "from Scene 8: “Nobody comes second. Saturdays are mine. Sign it.”"
         compose.onNodeWithTag("truth-The contract").assert(hasAnyDescendant(hasText(made)))
         backstage(made).assertIsDisplayed()
         backstage("· Saturdays are Hermione's.").assertIsDisplayed()
         backstage("Known to Draconia, Hermione, Roopesh").assertIsDisplayed()
-        // Nothing is deleted: what ended is kept, and says when.
+        // Nothing is deleted: what ended is kept behind Show ended, and says when.
+        backstage("Show ended (1)").performClick()
         backstage("Draconia is betrothed to Selwyn").assertIsDisplayed()
         compose.onNodeWithTag("truth-Draconia is betrothed to Selwyn").assert(hasAnyDescendant(hasText("Ended in Scene 13")))
             .assert(hasAnyDescendant(hasText("from Scene 4: “Father has promised me to Selwyn.”")))
@@ -334,6 +355,7 @@ open class OutsideUiChecks : WorldUiChecks() {
         val reworded = "Don't decide what my character feels or thinks."
         openScene()
         compose.onNodeWithContentDescription("Backstage").performClick()
+        backstageTab("prefs")
         backstage("YOUR TASTE · ALL STORIES").assertIsDisplayed()
         backstage(line).performClick()
         compose.onNodeWithText("A lesson of yours").assertIsDisplayed()

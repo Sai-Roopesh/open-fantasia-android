@@ -332,7 +332,16 @@ private enum class MemoryFilter(val label: String) {
                             }
                             if (showDiagnostics) {
                                 HowItsGoingSection(backstage.howItsGoing)
-                                if (backstage.record.isNotEmpty()) TheRecord(backstage.record)
+                            }
+                        }
+                    }
+                    if (showDiagnostics && backstage.record.isNotEmpty()) {
+                        item(key = "record") {
+                            Column(
+                                Modifier.fillMaxWidth().background(BackstageCard, RoundedCornerShape(16.dp))
+                                    .padding(horizontal = 16.dp, vertical = 14.dp)
+                            ) {
+                                TheRecord(backstage.record)
                             }
                         }
                     }

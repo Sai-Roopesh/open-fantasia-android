@@ -344,7 +344,7 @@ class SceneScrollState(val list: LazyListState) {
     endScene: (String?) -> Unit,
     linger: (Boolean) -> Unit,
     setReplyLength: (Length) -> Unit,
-    openDirector: () -> Unit = {} = {}
+    openDirector: () -> Unit = {}
 ) {
     val active = enabled && !scene.replyComing && scene.turn.kind == TurnStateKind.Idle && scene.dayView == null
     var confirming by rememberSaveable(scene.storyID) { mutableStateOf(false) }

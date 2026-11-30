@@ -75,15 +75,17 @@ open class PathsUiChecks : WorldUiChecks() {
     fun returningByThePathsScreen() {
         openScene()
         openPaths()
-        compose.onNodeWithText("Scenes 1 – 12 · Friday 6:10 pm").assertIsDisplayed()
-        compose.onNodeWithText("Scene 13 · Friday 8:05 pm").assertIsDisplayed()
-        compose.onNodeWithText("The troll").assertIsDisplayed()
-        compose.onNodeWithText("MAIN · YOU ARE HERE").assertIsDisplayed()
+        compose.onNodeWithText("BRANCHES (2)").assertIsDisplayed()
+        compose.onNodeWithText("CURRENT").assertIsDisplayed()
         compose.onNodeWithText("Scene 14 · After curfew").assertIsDisplayed()
-        compose.onNodeWithText("FROM SCENE 13 · TRIED ANOTHER WAY").assertIsDisplayed()
-        compose.onNodeWithText("3 Scenes · Saturday 1:15 am · played 2 days ago").assertIsDisplayed()
+        compose.onNodeWithText("14 Scenes · Friday 9:52 pm").assertIsDisplayed()
+        compose.onNodeWithText("Following the lantern").assertIsDisplayed()
+        compose.onNodeWithText("3 Scenes · Saturday 1:15 am").assertIsDisplayed()
+        compose.onNodeWithText("played 2 days ago").assertIsDisplayed()
+        compose.onNodeWithTag("paths").performScrollToNode(hasText("Start again from the beginning"))
         compose.onNodeWithText("Start again from the beginning").assertIsDisplayed()
         compose.preview("Paths")
+        compose.onNodeWithTag("paths").performScrollToNode(hasText("Following the lantern"))
         compose.onNodeWithText("Following the lantern").performClick()
         compose.runOnIdle { assertEquals(listOf("lantern"), link.opened) }
         compose.onNodeWithText("Start again from the beginning").assertDoesNotExist()
@@ -127,9 +129,12 @@ open class PathsUiChecks : WorldUiChecks() {
     fun clearingWhatWasSetAside() {
         openScene()
         openPaths()
-        compose.onNodeWithText("Clear Paths you never went back to").performScrollTo().performClick()
+        compose.onNodeWithTag("paths").performScrollToNode(hasText("Rewind archive (1)"))
+        compose.onNodeWithText("Rewind archive (1)").assertIsDisplayed()
+        compose.onNodeWithText("Clear").performClick()
         compose.runOnIdle { assertEquals(1, link.clears) }
-        compose.onNodeWithText("Clear Paths you never went back to").assertDoesNotExist()
+        compose.onNodeWithText("Rewind archive (1)").assertDoesNotExist()
+        compose.onNodeWithTag("paths").performScrollToNode(hasText("Following the lantern"))
         compose.onNodeWithText("Following the lantern").assertIsDisplayed()
     }
 
