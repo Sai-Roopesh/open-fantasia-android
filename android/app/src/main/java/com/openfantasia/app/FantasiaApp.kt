@@ -89,7 +89,9 @@ import kotlinx.coroutines.launch
                             propose = model::proposeDirectorBrief,
                             commit = model::commitDirectorChat,
                             discard = model::discardDirectorChat,
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.weight(1f),
+                            problem = state.problem?.reason,
+                            dismissProblem = model::dismissProblem
                         )
                     } else if (state.showingBackstage) {
                         BackstageScreen(state.backstage, firstName(scene.playerCharacter), state.canChangePath, back = model::closeBackstage,

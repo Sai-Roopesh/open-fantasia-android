@@ -201,9 +201,19 @@ export function composerCall(ask: ComposerAsk, again?: { draft: string; notes: s
 
   const lengthGuide = replyLengthPart(state, ask.scene);
   const guidance = directorGuidancePart(state, ask.scene);
+  const pendingBriefsGuide = opening === "day_view" && state.pendingBriefs.length
+    ? section("writers_room_briefs", [
+        "Agreed Writers' Room direction for upcoming scenes (honor naturally in character behavior, pacing, and setup without echoing aloud or scripting the player):",
+        ...state.pendingBriefs.map((brief, index) => [
+          `${index + 1}. ${brief.summary}`,
+          ...brief.keepInMind.map(line => `   - ${line}`)
+        ].join("\n"))
+      ].join("\n"))
+    : null;
   const extra: (string | null)[] = [
     dayViewTask,
     sceneThatMatters,
+    pendingBriefsGuide,
     opening === "day_view" ? section("now", `It is ${say(state, state.clock)}.`) : null,
     sceneDeltaPart(state, ask.scene),
     sceneControlsPart(state, ask.scene),
@@ -220,6 +230,7 @@ export function composerCall(ask: ComposerAsk, again?: { draft: string; notes: s
     ...staticStanding,
     dayViewTask,
     sceneThatMatters,
+    pendingBriefsGuide,
     mentionedPart(ask, standing),
     state.scene && !state.scene.closed && state.scene.linger ? section("scene_controls", "Linger is on: hold the moment without forcing a payoff.") : sceneControlsPart(state, ask.scene),
     guidance,

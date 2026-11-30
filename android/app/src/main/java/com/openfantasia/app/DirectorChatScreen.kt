@@ -42,7 +42,9 @@ private val WritersRoomLine = Color(0xFF24202A)
     propose: () -> Unit,
     commit: (summary: String, keepInMind: List<String>, thisScene: String?, scope: String) -> Unit,
     discard: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    problem: String? = null,
+    dismissProblem: () -> Unit = {}
 ) {
     val listState = rememberLazyListState()
     val messages = view?.messages.orEmpty()
@@ -194,9 +196,9 @@ private val WritersRoomLine = Color(0xFF24202A)
             sceneOpen = view.sceneOpen,
             busy = busy,
             canCommit = canCommit,
-            dismiss = { editingProposal = false },
+            problem = problem,
+            dismiss = { if (!busy) { dismissProblem(); editingProposal = false } },
             confirm = { summary, keepInMind, thisScene, scope ->
-                editingProposal = false
                 commit(summary, keepInMind, thisScene, scope)
             }
         )
@@ -231,6 +233,7 @@ private val WritersRoomLine = Color(0xFF24202A)
     sceneOpen: Boolean,
     busy: Boolean,
     canCommit: Boolean,
+    problem: String?,
     dismiss: () -> Unit,
     confirm: (summary: String, keepInMind: List<String>, thisScene: String?, scope: String) -> Unit
 ) {
@@ -245,10 +248,20 @@ private val WritersRoomLine = Color(0xFF24202A)
                 Text("Apply to Story", style = FantasiaType.sheetTitle, color = FantasiaText)
                 Text(
                     if (sceneOpen) "Saves onto this Path without resetting the current Scene's cache. The Director folds it into the Outline when this Scene ends."
-                    else "Updates the Outline and Day View offers immediately on this Path.",
+                    else "Saves onto this Path and updates the Outline and Day View when ready.",
                     style = FantasiaType.caption,
                     color = FantasiaSecondary
                 )
+            }
+            if (!problem.isNullOrBlank()) {
+                Box(
+                    Modifier.fillMaxWidth()
+                        .background(FantasiaFailureSurface, RoundedCornerShape(10.dp))
+                        .border(1.dp, FailureAmber, RoundedCornerShape(10.dp))
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                ) {
+                    Text(problem, style = FantasiaType.caption, color = FailureAmber)
+                }
             }
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("Direction summary", style = FantasiaType.fieldLabel, color = FantasiaSecondary)
@@ -316,8 +329,8 @@ private val WritersRoomLine = Color(0xFF24202A)
                 }
             }
             Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End)) {
-                TextButton(onClick = dismiss, modifier = Modifier.height(48.dp), shape = FantasiaShapes.round) {
-                    Text("Keep discussing", style = FantasiaType.plain, color = FantasiaSecondary)
+                TextButton(onClick = dismiss, enabled = !busy, modifier = Modifier.height(48.dp), shape = FantasiaShapes.round) {
+                    Text("Keep discussing", style = FantasiaType.plain, color = if (!busy) FantasiaSecondary else FantasiaDisabled)
                 }
                 Button(
                     onClick = {
@@ -330,7 +343,14 @@ private val WritersRoomLine = Color(0xFF24202A)
                     shape = FantasiaShapes.round,
                     contentPadding = PaddingValues(horizontal = 24.dp)
                 ) {
-                    Text("Apply", style = FantasiaType.button)
+                    if (busy) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.White)
+                            Text("Applying…", style = FantasiaType.button)
+                        }
+                    } else {
+                        Text("Apply", style = FantasiaType.button)
+                    }
                 }
             }
         }

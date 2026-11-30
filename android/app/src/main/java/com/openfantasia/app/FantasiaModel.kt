@@ -511,11 +511,14 @@ class FantasiaModel(private val link: FantasiaLink, private val previouslyStore:
         }
     }
 
+    fun dismissProblem() { mutable.update { it.copy(problem = null) } }
+
     fun commitDirectorChat(summary: String, keepInMind: List<String>, thisScene: String?, scope: String) {
         val state = mutable.value
         val scene = state.scene ?: return
         val sessionID = state.directorChat?.sessionID ?: return
         if (state.directorChatBusy) return
+        val after = state.directorChat.headEntryID
         mutable.update { it.copy(directorChatBusy = true, problem = null) }
         viewModelScope.launch {
             try {
@@ -523,7 +526,7 @@ class FantasiaModel(private val link: FantasiaLink, private val previouslyStore:
                     scene.storyID,
                     DirectorChatCommitRequest(
                         sessionID = sessionID,
-                        after = scene.headEntryID,
+                        after = after,
                         summary = summary.trim(),
                         keepInMind = keepInMind.map(String::trim).filter(String::isNotEmpty),
                         thisScene = thisScene?.trim()?.takeIf { it.isNotEmpty() },
@@ -531,7 +534,17 @@ class FantasiaModel(private val link: FantasiaLink, private val previouslyStore:
                     )
                 )
                 val fresh = link.scene(scene.storyID)
-                mutable.update { it.copy(scene = visibleScene(fresh), showingDirectorChat = false, directorChat = null, directorChatDraft = "") }
+                val freshBackstage = if (mutable.value.showingBackstage) runCatching { link.backstage(scene.storyID) }.getOrNull() else null
+                mutable.update {
+                    it.copy(
+                        scene = visibleScene(fresh),
+                        backstage = freshBackstage ?: it.backstage,
+                        showingDirectorChat = false,
+                        directorChat = null,
+                        directorChatDraft = "",
+                        problem = null
+                    )
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

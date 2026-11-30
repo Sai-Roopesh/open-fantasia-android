@@ -280,4 +280,73 @@ describe("Writers' Room — Talk to the Director (ADR 0027)", () => {
       await live.close();
     }
   });
+
+  it("allows committing a Writers' Room brief while a Day View Gap Move failed, then Retry runs Gap + Actor with the brief", async () => {
+    const story = hogwartsWorldStoryFile({ title: "After curfew", place: "The Gryffindor common room", at: "Day 3 22:40", who: ["Hermione Granger"] });
+    const played = playable(story);
+    await played.play("I say goodnight and head up.");
+    played.engine.endScene(played.storyId, played.head(), "t-end-1");
+    await played.engine.ended(played.storyId);
+
+    // Trigger a Day View choice whose Gap Weaver fails on both tries, leaving an unanswered Gap Move at head.
+    played.models.weaver.then({ fail: "gap boom 1" }, { fail: "gap boom 2" });
+    played.engine.choose(played.storyId, { after: played.head(), kind: "story", gap: null }, "t-choose-fail");
+    await played.engine.settled(played.storyId);
+    expect(played.engine.turnState(played.storyId).kind).toBe("failed");
+
+    // Player opens Writers' Room and commits a brief BEFORE retrying the failed choice.
+    const chatted = await played.engine.sendDirectorMessage(played.storyId, "Keep the ten-year history understated.", false, "t-dc-fail");
+    await played.engine.commitDirectorChat(played.storyId, {
+      session_id: chatted.session_id!,
+      after: chatted.head_entry_id,
+      summary: "Keep the ten-year history understated.",
+      keep_in_mind: ["Don't rush reconciliation."],
+      this_scene: null,
+      scope: "future"
+    }, "t-commit-waiting");
+
+    // Brief is saved on the Path without busting waiting/failed state or prematurely re-planning Day View.
+    expect(played.state().pendingBriefs).toHaveLength(1);
+    expect(played.engine.turnState(played.storyId).kind).toBe("failed");
+    expect(played.engine.turnState(played.storyId).reason).toContain("gap boom 2");
+
+    // Retrying now weaves the Gap and opens the Scene with <writers_room_briefs> delivered to the Actor.
+    const weavesBefore = played.models.weaver.requests.length;
+    played.engine.retry(played.storyId, "t-retry");
+    await played.engine.settled(played.storyId);
+    expect(played.engine.turnState(played.storyId).kind).toBe("idle");
+    expect(played.models.weaver.requests.length).toBeGreaterThan(weavesBefore);
+    const actorPrompt = played.models.actor.requests.at(-1)!.prompt;
+    expect(actorPrompt).toContain("<writers_room_briefs>");
+    expect(actorPrompt).toContain("Keep the ten-year history understated.");
+  });
+
+  it("preserves a committed Writers' Room brief when discarding a failed unanswered Move", async () => {
+    const story = hogwartsWorldStoryFile({ title: "After curfew", place: "The Gryffindor common room", at: "Day 3 22:40", who: ["Hermione Granger"] });
+    const played = playable(story);
+    await played.play("I say goodnight and head up.");
+    played.engine.endScene(played.storyId, played.head(), "t-end-1");
+    await played.engine.ended(played.storyId);
+
+    played.models.weaver.then({ fail: "gap boom 1" }, { fail: "gap boom 2" });
+    played.engine.choose(played.storyId, { after: played.head(), kind: "story", gap: null }, "t-choose-fail");
+    await played.engine.settled(played.storyId);
+
+    const chatted = await played.engine.sendDirectorMessage(played.storyId, "Shift focus to the library.", false, "t-dc-disc");
+    const committed = await played.engine.commitDirectorChat(played.storyId, {
+      session_id: chatted.session_id!,
+      after: chatted.head_entry_id,
+      summary: "Shift focus to the library.",
+      keep_in_mind: ["Keep Draconia guarded."],
+      this_scene: null,
+      scope: "future"
+    }, "t-commit-before-discard");
+
+    const discarded = played.engine.discardMove(played.storyId, committed.head_entry_id, "t-discard-move");
+    expect(discarded.discarded_text).toBeTruthy();
+    expect(played.engine.turnState(played.storyId).kind).toBe("idle");
+    expect(played.view().day_view).not.toBeNull();
+    expect(played.state().pendingBriefs).toHaveLength(1);
+    expect(played.state().pendingBriefs[0]!.summary).toBe("Shift focus to the library.");
+  });
 });

@@ -26,7 +26,7 @@ import type { Accepted, ChooseRequest, DirectorChatCommitRequest, DirectorChatVi
 import { answerNotes, besideOf, forgetLesson, rewordLesson, setBrief, setReaction, tasteOf, writeNote, type TasteScope } from "../store/beside.js";
 import { appendDirectorMessage, commitDirectorSession, createDirectorSession, directorMessages, directorSessionById, discardDirectorSession, openDirectorSession, saveDirectorProposal } from "../store/director-chat.js";
 import type { StoryPath } from "../store/tree.js";
-import { SCENE_END_KINDS, type Entry, type EntryKind, type OutlineSet, type Payload, type WorldMoved } from "../story/entries.js";
+import { EDIT_KINDS, SCENE_END_KINDS, type Entry, type EntryKind, type OutlineSet, type Payload, type WorldMoved } from "../story/entries.js";
 import type { Beside } from "../story/beside.js";
 import type { ModelChoice, Person, SceneEndStep, State } from "../story/state.js";
 import { entryEvent } from "./events.js";
@@ -197,15 +197,22 @@ export class Engine {
     const redo = tail.findLast(entry => entry.payload.kind === "redo");
     const rejectedId = redo?.payload.kind === "redo" ? redo.payload.rejected?.id : undefined;
     const restoredReply = rejectedId ? this.mac.tree.entry(rejectedId) : null;
-    const targetId = restoredReply ? restoredReply.id : move.parentId;
-    if (!targetId) throw new LinkError("invalid", "Nothing precedes this Move to return to.");
-    this.mac.db.transaction(() => {
+    const baseTargetId = restoredReply ? restoredReply.id : move.parentId;
+    if (!baseTargetId) throw new LinkError("invalid", "Nothing precedes this Move to return to.");
+    const keptEdits = tail.filter(item => EDIT_KINDS.has(item.payload.kind));
+    const targetId = this.mac.db.transaction(() => {
       for (const item of tail) {
         if (item.payload.kind === "beat_note") this.drafts.delete(item.id);
       }
-      if (!this.mac.tree.moveHead(path.id, head.id, targetId)) {
+      // Preserve any Story edits or committed Writers' Room briefs written while the Move was waiting.
+      let parentId = baseTargetId;
+      for (const edit of keptEdits) {
+        parentId = this.mac.tree.append(storyId, parentId, edit.payload).id;
+      }
+      if (!this.mac.tree.moveHead(path.id, head.id, parentId)) {
         throw new LinkError("stale_head", "The Story has moved on since you last looked. Nothing was changed.");
       }
+      return parentId;
     })();
     this.pathChanged(storyId, targetId, traceId);
     return {
@@ -239,13 +246,14 @@ export class Engine {
     if (this.turns.has(storyId)) throw new LinkError("busy", "A Reply is already being written.");
     const head = this.mac.tree.entry(path.headEntryId);
     if (!head || !this.waiting(head)) throw new LinkError("invalid", "There is nothing waiting to be tried again.");
+    const base = this.lastTurnEntry(head);
     const failure = this.failures.get(storyId);
     this.failures.delete(storyId);
     const move = this.lastMove(head.id);
-    const pendingDraft = head.payload.kind === "beat_note" ? this.drafts.get(head.id) : null;
-    const job: TurnJob = failure?.headId === head.id
+    const pendingDraft = base.payload.kind === "beat_note" ? this.drafts.get(base.id) : null;
+    const job: TurnJob = failure && (failure.headId === head.id || failure.headId === base.id)
       ? failure.job
-      : head.payload.kind === "beat_note"
+      : base.payload.kind === "beat_note"
         ? (rephrasesEveryReply(this.mac.home) && pendingDraft && !pendingDraft.rephrased ? "rephraser" : "actor")
         : "writer";
     this.startTurn(storyId, path.id, move, traceId, model ? { [job === "writer" ? "actor" : job]: model } : {});
@@ -410,7 +418,10 @@ export class Engine {
    */
   async commitDirectorChat(storyId: string, request: DirectorChatCommitRequest, traceId: string): Promise<Accepted> {
     if (this.directorChats.has(storyId)) throw new LinkError("busy", "The Director is still answering in the Writers' Room.");
-    const { path } = this.idleHead(storyId, request.after);
+    const path = this.pathHead(storyId, request.after);
+    if (this.stopped.has(storyId)) throw new LinkError("busy", "The Scene's end stopped. Retry it first.");
+    const headEntry = this.mac.tree.entry(path.headEntryId);
+    const hasWaitingMove = Boolean(headEntry && this.waiting(headEntry));
     const session = directorSessionById(this.mac, storyId, request.session_id);
     if (!session || session.pathId !== path.id || session.status !== "open") {
       throw new LinkError("not_found", "That Writers' Room conversation is no longer open on this Path.");
@@ -436,9 +447,13 @@ export class Engine {
       model: null
     });
     commitDirectorSession(this.mac, session.id, briefEntry.id);
+    if (hasWaitingMove) {
+      const failure = this.failures.get(storyId);
+      if (failure) this.failures.set(storyId, { ...failure, headId: briefEntry.id });
+    }
 
     let headId = briefEntry.id;
-    const atDayView = Boolean(state.scene?.closed && state.scene.ended.includes("weaver"));
+    const atDayView = Boolean(!hasWaitingMove && state.scene?.closed && state.scene.ended.includes("weaver"));
     if (atDayView) {
       this.directorChats.add(storyId);
       try {
@@ -1034,8 +1049,11 @@ export class Engine {
       if (this.sceneEnds.has(storyId)) return { kind: "writing", trace_id: this.lastTraceFor(storyId) ?? "scene-end" };
     }
     if (!head || !this.waiting(head)) return { kind: "idle" };
+    const base = this.lastTurnEntry(head);
     const failure = this.failures.get(storyId);
-    if (failure?.headId === head.id) return { kind: "failed", reason: failure.reason, trace_id: failure.traceId, job: failure.job === "rephraser" ? "writer" : failure.job };
+    if (failure && (failure.headId === head.id || failure.headId === base.id)) {
+      return { kind: "failed", reason: failure.reason, trace_id: failure.traceId, job: failure.job === "rephraser" ? "writer" : failure.job };
+    }
     return { kind: "failed", reason: "The Reply was interrupted before it finished. Retry to write it.", trace_id: this.lastTraceFor(storyId) ?? "unknown" };
   }
 
@@ -1287,10 +1305,22 @@ export class Engine {
     return { head_entry_id: head, trace_id: traceId };
   }
 
+  /** Walks back past trailing Story edits (e.g. `director_brief`, `reply_length_set`) to the underlying turn entry. */
+  private lastTurnEntry(head: Entry): Entry {
+    let cur = head;
+    while (EDIT_KINDS.has(cur.payload.kind) && cur.parentId) {
+      const parent = this.mac.tree.entry(cur.parentId);
+      if (!parent) break;
+      cur = parent;
+    }
+    return cur;
+  }
+
   /** Whether [head] is a Move still waiting for its Reply: the Move, a Redo, the Gap's World, or the Beat Note. */
   private waiting(head: Entry): boolean {
-    if (WAITING.includes(head.payload.kind) || (head.payload.kind === "world_moved" && head.payload.gap)) return true;
-    return this.leftAndEnded(head);
+    const base = this.lastTurnEntry(head);
+    if (WAITING.includes(base.payload.kind) || (base.payload.kind === "world_moved" && base.payload.gap)) return true;
+    return this.leftAndEnded(base);
   }
 
   /** A Scene the player's Move left, whose end is done, and whose next Scene that Move opens has still to be written. */
@@ -1350,12 +1380,13 @@ export class Engine {
     let head = path ? this.mac.tree.entry(path.headEntryId) : null;
     try {
       if (!head) throw new Error("The Path is gone");
-      if (head.payload.kind === "move") head = await this.gapStep(turn, head);
-      if (head.payload.kind !== "beat_note") {
+      const base = this.lastTurnEntry(head);
+      if (base.payload.kind === "move") head = await this.gapStep(turn, head, base);
+      if (this.lastTurnEntry(head).payload.kind !== "beat_note") {
         head = await this.recordStep(turn, head);
         head = await this.writerStep(turn, head);
       }
-      await this.actorStep(turn, head);
+      await this.actorStep(turn, head, this.lastTurnEntry(head));
     } catch (error) {
       let stoppedAt = this.mac.tree.entry(this.mac.tree.path(turn.pathId)?.headEntryId ?? "") ?? turn.move;
       if (turn.cancelled) {
@@ -1398,17 +1429,17 @@ export class Engine {
   }
 
   /** A choice later than now leaves a Gap: the World moves on over it before the Writer plans the Scene. */
-  private async gapStep(turn: Turn, move: Entry): Promise<Entry> {
-    const state = this.mac.states.at(move.id);
+  private async gapStep(turn: Turn, head: Entry, move: Entry = head): Promise<Entry> {
+    const state = this.mac.states.at(head.id);
     const ask = gapWeave(state, move);
-    if (!ask || !state.scene) return move;
+    if (!ask || !state.scene) return head;
     turn.step = "weaver";
     // The Weaver lives the Gap out as the player wants the Story told (docs/adr/0020).
     const record = emptySpan(ask)
       ? { value: { lives: [], threads: [], happened: [], meanwhile: [], on: [], truth: emptyUpdate() }, callId: null, model: null, dropped: [] }
-      : await writeWeave(this.models, this.turnChoices(turn, "weaver"), { ...ask, beside: besideOf(this.mac, turn.storyId, move.id) }, turn.storyId, turn.traceId, turn.abort.signal);
-    const entry = this.mac.tree.append(turn.storyId, move.id, { kind: "world_moved", scene: state.scene.number, gap: true, from: ask.from, until: ask.until, ...record.value, dropped: record.dropped, callId: record.callId, model: record.model });
-    if (!this.mac.tree.moveHead(turn.pathId, move.id, entry.id)) throw new Error("The Path moved while the World moved on");
+      : await writeWeave(this.models, this.turnChoices(turn, "weaver"), { ...ask, beside: besideOf(this.mac, turn.storyId, head.id) }, turn.storyId, turn.traceId, turn.abort.signal);
+    const entry = this.mac.tree.append(turn.storyId, head.id, { kind: "world_moved", scene: state.scene.number, gap: true, from: ask.from, until: ask.until, ...record.value, dropped: record.dropped, callId: record.callId, model: record.model });
+    if (!this.mac.tree.moveHead(turn.pathId, head.id, entry.id)) throw new Error("The Path moved while the World moved on");
     if (record.callId) this.models.attach(record.callId, entry.id);
     this.publish(turn.storyId, entry);
     return entry;
@@ -1482,10 +1513,10 @@ export class Engine {
    * Reply anyway, and Redo is theirs. Either way the one line a Reply must keep is checked in code, for nothing, and a
    * draft that writes the Player Character's part goes back once; one that still breaks is kept with the note.
    */
-  private async actorStep(turn: Turn, note: Entry): Promise<void> {
-    const { state, entries } = sceneEntries(this.mac, note.id);
+  private async actorStep(turn: Turn, head: Entry, note: Entry = head): Promise<void> {
+    const { state, entries } = sceneEntries(this.mac, head.id);
     const checkpoint = this.drafts.get(note.id);
-    const beside = checkpoint?.beside ?? besideOf(this.mac, turn.storyId, note.id);
+    const beside = checkpoint?.beside ?? besideOf(this.mac, turn.storyId, head.id);
     const beforeAsk = () => {
       const baseId = checkpoint?.beforeId ?? note.parentId ?? note.id;
       const beforeState = this.mac.states.at(baseId);
@@ -1552,8 +1583,8 @@ export class Engine {
       edit = await check(reply.text);
     }
     const breaks = edit.notes.length ? edit.notes.join("\n") : null;
-    const kept = this.mac.tree.append(turn.storyId, note.id, { kind: "reply", text: edit.text, callId: reply.callId, model: reply.model, ...(breaks ? { note: breaks } : {}) });
-    if (!this.mac.tree.moveHead(turn.pathId, note.id, kept.id)) throw new Error("The Path moved while its Reply was being written");
+    const kept = this.mac.tree.append(turn.storyId, head.id, { kind: "reply", text: edit.text, callId: reply.callId, model: reply.model, ...(breaks ? { note: breaks } : {}) });
+    if (!this.mac.tree.moveHead(turn.pathId, head.id, kept.id)) throw new Error("The Path moved while its Reply was being written");
     this.models.attach(reply.callId, kept.id);
     if (reply.rephraseCallId) this.models.attach(reply.rephraseCallId, kept.id);
     if (edit.callId) this.models.attach(edit.callId, kept.id);
