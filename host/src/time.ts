@@ -72,9 +72,23 @@ export function laterTimes(now: StoryTime, dayOne: string | null): { label: stri
 }
 
 const DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
-const DATED = /^(\d{4}-\d{2}-\d{2})[ T]([01][0-9]|2[0-3]):([0-5][0-9])$/;
+const DATED = /^(\d{4}-\d{2}-\d{2})[ T](\d{1,2}):([0-5][0-9])(?:\s*([ap]\.?m\.?))?$/i;
+const DAY_CLOCK = /^Day ([1-9][0-9]{0,4}) (\d{1,2}):([0-5][0-9])(?:\s*([ap]\.?m\.?))?$/i;
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** Converts a parsed hour, minute, and optional AM/PM meridiem to minutes since midnight, or null when out of range. */
+function minuteOfClock(hour: number, minute: number, meridiem?: string): number | null {
+  if (minute < 0 || minute > 59) return null;
+  if (meridiem) {
+    if (hour < 1 || hour > 12) return null;
+    const isPm = meridiem.toLowerCase().startsWith("p");
+    const hour24 = (hour % 12) + (isPm ? 12 : 0);
+    return hour24 * 60 + minute;
+  }
+  if (hour < 0 || hour > 23) return null;
+  return hour * 60 + minute;
+}
 
 /** The Story time [minutes] after Day 1 00:00. */
 export function fromMinutes(minutes: number): string {
@@ -165,12 +179,22 @@ export function formatDated(time: StoryTime, dayOne: string | null): string {
   return `${formatDate(time.day, dayOne)} ${clock}`;
 }
 
-/** A Story time from what an agent wrote: a date and time, "1991-09-14 20:00", or the Story's own "Day N HH:MM". */
+/**
+ * A Story time from what an agent wrote: a date and time ("1991-09-14 20:00" or "1991-09-14 8:00 pm") or the Story's
+ * own "Day N HH:MM" (with optional AM/PM). Always normalized to 24-hour `StoryTime`.
+ */
 export function parseAnyTime(text: string, dayOne: string | null): StoryTime | null {
-  const dated = DATED.exec(text.trim());
+  const trimmed = text.trim();
+  const dated = DATED.exec(trimmed);
   if (dated) {
     const day = dayOfDate(dated[1] as string, dayOne);
-    return day ? { day, minuteOfDay: Number(dated[2]) * 60 + Number(dated[3]) } : null;
+    const minuteOfDay = minuteOfClock(Number(dated[2]), Number(dated[3]), dated[4]);
+    return day && minuteOfDay !== null ? { day, minuteOfDay } : null;
   }
-  return parseStoryTime(text);
+  const dayClock = DAY_CLOCK.exec(trimmed);
+  if (dayClock) {
+    const minuteOfDay = minuteOfClock(Number(dayClock[2]), Number(dayClock[3]), dayClock[4]);
+    return minuteOfDay !== null ? { day: Number(dayClock[1]), minuteOfDay } : null;
+  }
+  return parseStoryTime(trimmed);
 }

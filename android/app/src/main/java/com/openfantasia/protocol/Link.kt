@@ -317,6 +317,11 @@ data class SceneView (
     @SerialName("reply_length")
     val replyLength: Length? = null,
 
+    /**
+     * Current Story clock on this Path, for deterministic Scene end confirmation (docs/adr/0026).
+     */
+    val clock: StoryClock? = null,
+
     val scene: SceneCard,
 
     /**
@@ -1782,7 +1787,13 @@ data class EndSceneRequest (
     /**
      * The head the phone saw; refused as stale if the Story has moved on.
      */
-    val after: String
+    val after: String,
+
+    /**
+     * Optional authoritative Scene end time ("Day N HH:MM") confirmed or adjusted by the player (docs/adr/0026).
+     */
+    @SerialName("ended_at")
+    val endedAt: String? = null
 )
 
 @Serializable

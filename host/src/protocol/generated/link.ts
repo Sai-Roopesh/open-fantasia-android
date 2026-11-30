@@ -277,6 +277,10 @@ export interface SceneView {
    * How long Replies should run on this Path (short, medium, full); optional for compatibility with older caches.
    */
   reply_length?: "short" | "medium" | "full";
+  /**
+   * Current Story clock on this Path, for deterministic Scene end confirmation (docs/adr/0026); optional for compatibility with older caches.
+   */
+  clock?: StoryClock;
 }
 /**
  * This interface was referenced by `Link`'s JSON-Schema
@@ -1355,6 +1359,10 @@ export interface EndSceneRequest {
    * The head the phone saw; refused as stale if the Story has moved on.
    */
   after: string;
+  /**
+   * Optional authoritative Scene end time ("Day N HH:MM") confirmed or adjusted by the player (docs/adr/0026).
+   */
+  ended_at?: string | null;
 }
 /**
  * This interface was referenced by `Link`'s JSON-Schema

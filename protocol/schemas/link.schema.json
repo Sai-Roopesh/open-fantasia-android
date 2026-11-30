@@ -446,6 +446,10 @@
             "medium",
             "full"
           ]
+        },
+        "clock": {
+          "description": "Current Story clock on this Path, for deterministic Scene end confirmation (docs/adr/0026); optional for compatibility with older caches.",
+          "$ref": "#/$defs/StoryClock"
         }
       }
     },
@@ -1593,6 +1597,13 @@
         "after": {
           "description": "The head the phone saw; refused as stale if the Story has moved on.",
           "type": "string"
+        },
+        "ended_at": {
+          "description": "Optional authoritative Scene end time (\"Day N HH:MM\") confirmed or adjusted by the player (docs/adr/0026).",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       }
     },

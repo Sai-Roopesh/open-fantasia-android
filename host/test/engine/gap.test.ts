@@ -25,14 +25,14 @@ const plan = {
 /** The World overnight: McGonagall's note summons him to her office at 9:00, and he is expected. */
 const overnight = {
   lives: [], threads: [],
-  happened: [{ id: "H1", what: "McGonagall left a note for Roopesh: his account of the troll, in her office, at nine.", at: "Day 4 07:00", where: "The Gryffindor common room", known_to: ["Minerva McGonagall", "Roopesh Gantasala"], landmark: null, move: null, missed: null }],
+  happened: [{ id: "H1", what: "McGonagall left a note for Roopesh: his account of the troll, in her office, at nine.", at: "Day 4 07:00", where: "The Gryffindor common room", known_to: ["Minerva McGonagall", "Roopesh Gantasala"], landmark: null, move: null }],
   meanwhile: [{ text: "McGonagall's note: your account of the troll, my office, nine o'clock.", how: "told", happened: "H1", told_by: "Minerva McGonagall", about: ["Minerva McGonagall"],
     engagement: { what: "Your account of the troll.", at: "Day 4 09:00", place: "McGonagall's office", who: ["Minerva McGonagall", "Hermione Granger"], expected: true, every: null } }],
   on: []
 };
 
 /** McGonagall's summons went on without him, and she noticed. */
-const noticed = { lives: [], threads: [], happened: [{ id: "H1", what: "McGonagall took the accounts of the troll without Roopesh, and asked Hermione where he was.", at: "Day 4 09:20", where: "McGonagall's office", known_to: ["Minerva McGonagall", "Hermione Granger"], landmark: null, move: null, missed: "G1" }], meanwhile: [], on: [] };
+const noticed = { lives: [], threads: [], happened: [{ id: "H1", what: "McGonagall took the accounts of the troll without Roopesh, and asked Hermione where he was.", at: "Day 4 09:20", where: "McGonagall's office", known_to: ["Minerva McGonagall", "Hermione Granger"], landmark: null, move: null }], resolved: [{ item: "G1", outcome: "missed", happened: "H1", note: null }], meanwhile: [], on: [] };
 
 /** Saturday 7:30 am: McGonagall's summons at 9:00, and the hospital wing at 11:00, the Story's pick. [weaver] answers after the night's. */
 async function saturday(weaver: object[] = []) {
@@ -136,7 +136,7 @@ describe("the Gap", () => {
   it("does not weave a short Gap with nothing in it", async () => {
     // Scene 1 ends and the Stretch is planned; the World makes Hermione's move, and has her in the courtyard at 10:30 on Sunday.
     const courtyard = { lives: [], threads: [], meanwhile: [], on: [{ at: "Day 5 10:30", place: "The courtyard", what: "Hermione is reading in the sun.", who: ["Hermione Granger"] }],
-      happened: [{ id: "H1", what: "Hermione went to the library.", at: "Day 4 07:00", where: "The library", known_to: ["Hermione Granger"], landmark: null, move: "Hermione Granger", missed: null }] };
+      happened: [{ id: "H1", what: "Hermione went to the library.", at: "Day 4 07:00", where: "The library", known_to: ["Hermione Granger"], landmark: null, move: "Hermione Granger" }] };
     const played = playable(hogwartsWorldStoryFile({ title: "After curfew", place: "The Gryffindor common room", at: "Day 3 22:40", who: ["Hermione Granger"] }), { weaver: [{ answer: JSON.stringify(courtyard) }] });
     const { engine, storyId, head, view, models } = played;
     await played.play("I say goodnight to Hermione and go up.");
@@ -179,18 +179,24 @@ describe("a span skipped as asked (openspec living-world: Off-screen time is res
   /** Overnight, Draconia sets him a session at the library's end table every Wednesday evening, and he is expected. */
   const wednesdays = {
     lives: [], threads: [], on: [],
-    happened: [{ id: "H1", what: "Draconia left word: the end table in the library, every Wednesday at half past seven.", at: "Day 4 07:00", where: "The Slytherin common room", known_to: ["Draconia Malfoy", "Roopesh Gantasala"], landmark: null, move: null, missed: null }],
+    happened: [{ id: "H1", what: "Draconia left word: the end table in the library, every Wednesday at half past seven.", at: "Day 4 07:00", where: "The Slytherin common room", known_to: ["Draconia Malfoy", "Roopesh Gantasala"], landmark: null, move: null }],
     meanwhile: [{ text: "Draconia's note: the end table, Wednesdays, half past seven. Don't be late.", how: "told", happened: "H1", told_by: "Draconia Malfoy", about: ["Draconia Malfoy"],
       engagement: { what: "Draconia's Wednesday session at the end table.", at: "Day 8 19:30", place: "The library", who: ["Draconia Malfoy"], expected: true, every: "week" } }]
   };
   const grown = (who: string, feels: string) => ({ who, now: `${who.split(" ")[0]} spends her evenings in the library with him.`, feelings: [{ about: "Roopesh Gantasala", feels }], wants: "Him, though she would not say so.", hides: "How much she looks forward to the evenings." });
-  const session = (label: string, at: string) => ({ id: label, what: "Draconia kept her Wednesday session at the end table, and Roopesh came.", at, where: "The library", known_to: ["Draconia Malfoy", "Roopesh Gantasala"], landmark: null, move: null, missed: label.replace("W", "G") });
+  const session = (label: string, at: string) => ({ id: label, what: "Draconia kept her Wednesday session at the end table, and Roopesh came.", at, where: "The library", known_to: ["Draconia Malfoy", "Roopesh Gantasala"], landmark: null, move: null });
   /** The month as his Move has it: with him there, the girls' feelings for him grown by its end. */
   const month = {
     lives: [], threads: [], meanwhile: [], on: [],
     happened: [
-      { id: "H1", what: "Every evening that month, Draconia and Hermione sat with Roopesh at the library's end table.", at: "Day 20 20:00", where: "The library", known_to: ["Draconia Malfoy", "Hermione Granger", "Roopesh Gantasala"], landmark: null, move: null, missed: null },
+      { id: "H1", what: "Every evening that month, Draconia and Hermione sat with Roopesh at the library's end table.", at: "Day 20 20:00", where: "The library", known_to: ["Draconia Malfoy", "Hermione Granger", "Roopesh Gantasala"], landmark: null, move: null },
       session("W1", "Day 8 19:30"), session("W2", "Day 15 19:30"), session("W3", "Day 22 19:30"), session("W4", "Day 29 19:30")
+    ],
+    resolved: [
+      { item: "G1", outcome: "attended", happened: "W1", note: null },
+      { item: "G2", outcome: "attended", happened: "W2", note: null },
+      { item: "G3", outcome: "attended", happened: "W3", note: null },
+      { item: "G4", outcome: "attended", happened: "W4", note: null }
     ],
     truth: {
       people: [grown("Draconia Malfoy", "She waits for him at the end table, and has stopped pretending she comes for the books."), grown("Hermione Granger", "Fonder of him than she will admit.")],

@@ -19,7 +19,7 @@ const plan = {
 /** The World overnight: McGonagall's note summons him to her office at 9:00. */
 const overnight = {
   lives: [], threads: [],
-  happened: [{ id: "H1", what: "McGonagall left a note for Roopesh: his account of the troll, in her office, at nine.", at: "Day 4 07:00", where: "The Gryffindor common room", known_to: ["Minerva McGonagall", "Roopesh Gantasala"], landmark: null, move: null, missed: null }],
+  happened: [{ id: "H1", what: "McGonagall left a note for Roopesh: his account of the troll, in her office, at nine.", at: "Day 4 07:00", where: "The Gryffindor common room", known_to: ["Minerva McGonagall", "Roopesh Gantasala"], landmark: null, move: null }],
   meanwhile: [{ text: "McGonagall's note: your account of the troll, my office, nine o'clock.", how: "told", happened: "H1", told_by: "Minerva McGonagall", about: ["Minerva McGonagall"],
     engagement: { what: "Your account of the troll.", at: "Day 4 09:00", place: "McGonagall's office", who: ["Minerva McGonagall", "Hermione Granger"], expected: true, every: null } }],
   on: []
@@ -63,7 +63,7 @@ describe("choosing at the Day View", () => {
     summoned.engine.choose(summoned.storyId, { after: summoned.head(), kind: "go", happening: summoned.id("McGonagall's office"), gap: null }, "trace-summons");
     const engagement = summoned.moved().choice!.engagement!;
     expect(summoned.moved()).toMatchObject({ text: "I spend the time until then quietly in the Gryffindor common room. I go along at 9:00 am: McGonagall's office.", choice: { kind: "go", at: "Day 4 09:00", scene: null } });
-    expect(summoned.state().kept).toEqual([`${engagement}@Day 4 09:00`]);
+    expect(summoned.state().occurrences[`${engagement}@Day 4 09:00`]).toMatchObject({ engagementId: engagement, at: "Day 4 09:00", status: "chosen", by: "choice" });
 
     const following = await saturday();
     following.engine.choose(following.storyId, { after: following.head(), kind: "follow", who: "Hermione Granger", gap: null }, "trace-follow");

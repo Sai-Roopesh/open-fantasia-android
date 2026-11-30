@@ -86,14 +86,16 @@ interface WeaverFacts {
  */
 export function fakeWeaveAnswer(request: ModelRequest): Script {
   const facts = request.facts as WeaverFacts;
+  const expected = facts.missed.filter(item => item.expected);
   return {
     answer: JSON.stringify({
       lives: [], threads: [],
       happened: [
-        ...facts.landmarks.map((landmark, index) => ({ id: `H${index + 1}`, what: `${landmark.name} happened.`, at: landmark.at, where: "where it was held", known_to: [], landmark: landmark.name, move: null, missed: null })),
-        ...facts.missed.filter(item => item.expected).map((item, index) => ({ id: `M${index + 1}`, what: `${item.place} went on without him, and they noticed.`, at: item.at, where: item.place, known_to: item.who, landmark: null, move: null, missed: item.label })),
-        ...facts.moves.map((lead, index) => ({ id: `L${index + 1}`, what: `${lead.who}: ${lead.move}`, at: facts.until, where: "off-screen", known_to: [lead.who], landmark: null, move: lead.who, missed: null }))
+        ...facts.landmarks.map((landmark, index) => ({ id: `H${index + 1}`, what: `${landmark.name} happened.`, at: landmark.at, where: "where it was held", known_to: [], landmark: landmark.name, move: null })),
+        ...expected.map((item, index) => ({ id: `M${index + 1}`, what: `${item.place} went on without him, and they noticed.`, at: item.at, where: item.place, known_to: item.who, landmark: null, move: null })),
+        ...facts.moves.map((lead, index) => ({ id: `L${index + 1}`, what: `${lead.who}: ${lead.move}`, at: facts.until, where: "off-screen", known_to: [lead.who], landmark: null, move: lead.who }))
       ],
+      resolved: expected.map((item, index) => ({ item: item.label, outcome: "missed", happened: `M${index + 1}`, note: null })),
       meanwhile: [], on: [], truth: nothingTrue()
     })
   };

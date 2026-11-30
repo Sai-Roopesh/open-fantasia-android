@@ -34,6 +34,7 @@ import { clearable, rewind, tryAnotherWay } from "./paths.js";
 import { editEarlier, editInPlace, isLatest, passageOnPath, wordsOf } from "./editing.js";
 import { DERIVED, KINDS, replacedEvents, type Rebuilt } from "./rebuild.js";
 import { emptySpan, endedScene, gapWeave, lookedUpBoth, nextStep, owedStep, planFollowsAt, rethinkingOf, sceneEndWeave, turnedAsk } from "./scene-end.js";
+import { formatStoryTime, minutesOf, parseStoryTime } from "../time.js";
 export type { Rebuilt };
 
 /** A live event and its id on the stream: "<seq>" for an entry, "<seq>.<n>" for what a turn under way says. */
@@ -212,11 +213,39 @@ export class Engine {
     return { move_entry_id: move.id, trace_id: traceId };
   }
 
-  /** The player ends the Scene at the latest Reply; its end runs, and the Day View opens when it is done. */
-  endScene(storyId: string, after: string, traceId: string): Accepted {
+  /**
+   * The player ends the Scene at the latest Reply; its end runs, and the Day View opens when it is done.
+   * When [endedAt] is given (docs/adr/0026), it becomes the authoritative Scene end time, bounded below by
+   * `max(scene.at, state.worldAt, any explicit clock_set in this Scene)` so the World clock never rewinds.
+   */
+  endScene(storyId: string, after: string, traceId: string, endedAt?: string | null): Accepted {
     const { path } = this.idleHead(storyId, after);
-    if (this.mac.states.at(path.headEntryId).scene?.closed) throw new LinkError("invalid", "This Scene has already ended.");
-    const closed = this.write(storyId, path, { kind: "scene_closed", by: "player" });
+    const state = this.mac.states.at(path.headEntryId);
+    const scene = state.scene;
+    if (!scene || scene.closed) throw new LinkError("invalid", "This Scene has already ended.");
+    let confirmedEnd: string | undefined;
+    if (endedAt !== undefined && endedAt !== null && endedAt.trim() !== "") {
+      const parsed = parseStoryTime(endedAt);
+      if (!parsed) throw new LinkError("invalid", `"${endedAt.trim()}" is not a time like "Day 15 09:05".`);
+      const sceneStart = parseStoryTime(scene.at);
+      const worldAt = parseStoryTime(state.worldAt);
+      const inScene = sceneEntries(this.mac, path.headEntryId).entries;
+      const manualClocks = inScene
+        .filter(entry => entry.payload.kind === "clock_set")
+        .map(entry => entry.payload.kind === "clock_set" ? parseStoryTime(entry.payload.clock) : null)
+        .filter((item): item is NonNullable<typeof item> => item !== null)
+        .map(minutesOf);
+      const minMinutes = Math.max(
+        sceneStart ? minutesOf(sceneStart) : 0,
+        worldAt ? minutesOf(worldAt) : 0,
+        ...manualClocks
+      );
+      if (minutesOf(parsed) < minMinutes) {
+        throw new LinkError("invalid", "The Scene cannot end before it began or before where the World stands.");
+      }
+      confirmedEnd = formatStoryTime(parsed);
+    }
+    const closed = this.write(storyId, path, { kind: "scene_closed", by: "player", ...(confirmedEnd ? { endedAt: confirmedEnd } : {}) });
     this.endOfScene(storyId);
     return { head_entry_id: closed.id, trace_id: traceId };
   }

@@ -337,10 +337,11 @@ class SceneScrollState(val list: LazyListState) {
     HorizontalDivider(color = FantasiaHeaderLine)
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable internal fun SceneControls(
     scene: SceneView,
     enabled: Boolean,
-    endScene: () -> Unit,
+    endScene: (String?) -> Unit,
     linger: (Boolean) -> Unit,
     setReplyLength: (Length) -> Unit = {}
 ) {
@@ -381,19 +382,109 @@ class SceneScrollState(val list: LazyListState) {
             )
         }
     }
-    // End scene asks first, so a stray tap closes nothing; Keep playing sends nothing to the Mac (EndScene.dc.html).
+    // End scene asks first, so a stray tap closes nothing; Keep playing sends nothing to the Mac (EndScene.dc.html; ADR 0026).
     if (confirming) {
+        val startAt = scene.scene.at
+        val defaultAt = scene.clock?.at ?: startAt
+        val dayOne = scene.clock?.dayOne?.let(::dateOf)
+        val startDay = dayOf(startAt) ?: 1
+        val startMinute = minuteOf(startAt) ?: 0
+        val startTotal = (startDay - 1) * 1440 + startMinute
+        var day by remember(confirming, defaultAt) { mutableIntStateOf(dayOf(defaultAt) ?: startDay) }
+        var minute by remember(confirming, defaultAt) { mutableIntStateOf(minuteOf(defaultAt) ?: startMinute) }
+        var pickingTime by remember(confirming) { mutableStateOf(false) }
+        val chosenAt = "Day $day ${"%02d:%02d".format(Locale.US, minute / 60, minute % 60)}"
+        val beforeStart = ((day - 1) * 1440 + minute) < startTotal
+        val changed = chosenAt != defaultAt
+        val nextDayWake = minute >= 22 * 60 || minute < 5 * 60
         DaySheet("end-scene-sheet", dismiss = { confirming = false }) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text("End this Scene?", style = FantasiaType.sheetTitle)
-                Text("Saves this scene and opens the Day View.", style = FantasiaType.caption, color = FantasiaSecondary)
+                Text("Started · ${scene.scene.atLabel}", style = FantasiaType.caption, color = FantasiaSecondary)
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Scene ended", style = FantasiaType.fieldLabel, color = FantasiaSecondary)
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedButton(
+                        onClick = { if (day > startDay) day -= 1 },
+                        enabled = active && day > startDay,
+                        modifier = Modifier.height(44.dp).testTag("end-scene-day-minus"),
+                        shape = FantasiaShapes.field,
+                        border = BorderStroke(1.dp, if (active && day > startDay) FantasiaStrongLine else FantasiaLine),
+                        contentPadding = PaddingValues(horizontal = 12.dp)
+                    ) { Text("−", style = FantasiaType.plain, color = if (active && day > startDay) FantasiaText else FantasiaDisabled) }
+                    Surface(
+                        modifier = Modifier.weight(1f).height(44.dp),
+                        shape = FantasiaShapes.field,
+                        color = FantasiaBackground,
+                        border = BorderStroke(1.dp, FantasiaLine)
+                    ) {
+                        Box(Modifier.padding(horizontal = 12.dp), contentAlignment = Alignment.CenterStart) {
+                            Text(
+                                sayDay(day, dayOne) ?: "Day $day",
+                                style = FantasiaType.plain,
+                                color = FantasiaText,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = { day += 1 },
+                        enabled = active,
+                        modifier = Modifier.height(44.dp).testTag("end-scene-day-plus"),
+                        shape = FantasiaShapes.field,
+                        border = BorderStroke(1.dp, if (active) FantasiaStrongLine else FantasiaLine),
+                        contentPadding = PaddingValues(horizontal = 12.dp)
+                    ) { Text("+", style = FantasiaType.plain, color = if (active) FantasiaText else FantasiaDisabled) }
+                    Surface(
+                        onClick = { pickingTime = true },
+                        enabled = active,
+                        modifier = Modifier.height(44.dp).testTag("end-scene-time").semantics { contentDescription = "Scene end time" },
+                        shape = FantasiaShapes.field,
+                        color = FantasiaBackground,
+                        border = BorderStroke(1.dp, if (beforeStart) FailureAmber else FantasiaStrongLine)
+                    ) {
+                        Box(Modifier.padding(horizontal = 14.dp), contentAlignment = Alignment.Center) {
+                            Text(sayMinute(minute), style = FantasiaType.plain.copy(fontWeight = FontWeight.Medium), color = FantasiaText)
+                        }
+                    }
+                }
+                Text(
+                    when {
+                        beforeStart -> "Must be on or after ${scene.scene.atLabel}."
+                        nextDayWake -> "Day View opens at 7:30 am after the night."
+                        else -> "Saves this scene and opens the Day View."
+                    },
+                    style = FantasiaType.caption,
+                    color = if (beforeStart) FailureAmber else FantasiaSecondary
+                )
             }
             Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End)) {
                 TextButton(onClick = { confirming = false }, modifier = Modifier.height(48.dp), shape = FantasiaShapes.round,
                     contentPadding = PaddingValues(horizontal = 20.dp)) { Text("Keep playing", style = FantasiaType.plain, color = FantasiaSecondary) }
-                Button(onClick = { confirming = false; endScene() }, enabled = active, modifier = Modifier.height(48.dp).testTag("confirm-end-scene"),
-                    shape = FantasiaShapes.round, contentPadding = PaddingValues(horizontal = 24.dp)) { Text("End scene", style = FantasiaType.button) }
+                Button(
+                    onClick = { confirming = false; endScene(if (changed) chosenAt else null) },
+                    enabled = active && !beforeStart,
+                    modifier = Modifier.height(48.dp).testTag("confirm-end-scene"),
+                    shape = FantasiaShapes.round,
+                    contentPadding = PaddingValues(horizontal = 24.dp)
+                ) { Text("End scene", style = FantasiaType.button) }
             }
+        }
+        if (pickingTime) {
+            val picker = rememberTimePickerState(initialHour = minute / 60, initialMinute = minute % 60, is24Hour = false)
+            AlertDialog(
+                onDismissRequest = { pickingTime = false },
+                containerColor = FantasiaSurface,
+                confirmButton = { TextButton(onClick = { minute = picker.hour * 60 + picker.minute; pickingTime = false }) { Text("Set", color = FantasiaLabel) } },
+                dismissButton = { TextButton(onClick = { pickingTime = false }) { Text("Cancel", color = FantasiaSecondary) } },
+                text = { TimePicker(state = picker) }
+            )
         }
     }
 }

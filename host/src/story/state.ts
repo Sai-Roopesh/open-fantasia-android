@@ -151,7 +151,7 @@ export interface Known {
   from: { number: number; title: string } | null;
 }
 
-/** Something the Player Character knows is on at a time and place (docs/adr/0011). */
+/** Something the Player Character knows is on at a time and place (docs/adr/0011, 0026). */
 export interface Engagement {
   id: string;
   what: string;
@@ -161,6 +161,28 @@ export interface Engagement {
   expected: boolean;
   every: "week" | null;
   quotes: Quote[];
+}
+
+/** Terminal or in-progress resolution of one scheduled Engagement occurrence (docs/adr/0026). */
+export type OccurrenceStatus =
+  | "chosen"
+  | "fulfilled_on_page"
+  | "attended_in_gap"
+  | "missed"
+  | "skipped"
+  | "already_resolved";
+
+/** Event-sourced resolution for a single occurrence (`${engagementId}@${at}`). */
+export interface OccurrenceResolution {
+  engagementId: string;
+  /** Exact occurrence time ("Day N HH:MM"). */
+  at: string;
+  status: OccurrenceStatus;
+  /** Scene number (or closed Scene number for a Gap) where this resolution was recorded. */
+  scene: number;
+  by: "choice" | "chronicle" | "weaver";
+  happenedId?: string;
+  note?: string;
 }
 
 /** Something going on that he could go to, as the World has it: not the Story's pick, which is the plan's. */
@@ -325,8 +347,8 @@ export interface State {
   /** Each played Scene's own intensity, in order. */
   curve: { scene: number; title: string; peak: number }[];
   recorded: Recorded[];
-  /** The Engagements kept, as "id@at", by a choice for them. */
-  kept: string[];
+  /** Resolved Engagement occurrences keyed by "${engagementId}@${at}" (docs/adr/0026). */
+  occurrences: Record<string, OccurrenceResolution>;
   /** The plan's Scenes that matter the player chose, by id. */
   played: string[];
   /** Everything the Stretches brought that was new, oldest first. */

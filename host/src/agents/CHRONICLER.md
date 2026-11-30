@@ -15,7 +15,12 @@ Record what actually happened in this Scene (`P1`, `P2`, …) accurately and com
 - `told`: when someone tells another about an existing Moment (`moment: "M3"`, `to: [...]`).
 - `known`: updated whole line (≤45 words) of what the player's character directly observed/heard about each touched person (no hidden secrets).
 - `bonds`: leave `[]` when `truth.between` already records the player pair (player bonds are auto-projected from `truth.between`), or include explicit entries only when a player bond shifted without a `truth.between` entry (`who`, `turn` ≤25 words, rewritten whole `standing` ≤40 words).
-- `engagements` / `changed`: newly arranged meetings/summons (`what`, `at: "YYYY-MM-DD HH:MM"`, `place`, `who`, `expected`, `every: "week"|null`, `quotes`) or rescheduled/cancelled existing ones (`engagement: "E2"`, `to: "YYYY-MM-DD HH:MM"|"off"`, `quotes`). Always record every concrete appointment agreed on the page.
+- `engagements`: **ONLY future, still-unresolved** concrete appointments/summons scheduled strictly AFTER this Scene ends (`what`, `at: "YYYY-MM-DD HH:MM"` 24-hour, `place`, `who`, `expected`, `every: "week"|null`, `quotes`). **Never** add an event that was already played out or completed in this Scene (completed events belong in `moments`/`paragraph`, not the future calendar). Ongoing promises/debts without a concrete Day View slot belong in `truth.truths`.
+- `changed`: updates to existing `<engagements_on>` (`E1`, `E2`, …) proven by verbatim `quotes` from this Scene (`engagement: "E1"`, `status: "fulfilled" | "rescheduled" | "skipped" | "cancelled"`, `to: "YYYY-MM-DD HH:MM" | null`, `quotes`):
+  - `fulfilled`: this occurrence actually took place or concluded in this Scene — quote the arrival/execution/completion, **never** merely the earlier promise or agreement. Leaves a weekly series intact for next week.
+  - `skipped`: this single occurrence of a weekly series was called off, leaving future weeks active.
+  - `rescheduled`: moved to a new time (`to` required).
+  - `cancelled`: the entire appointment or weekly series was called off (`to: null`).
 - `truth`:
   - `people`: rewritten whole snapshot for each Close/Mover touched (`who`, `now`, changed `feelings: [{about, feels}]`, `wants`, `hides`, verbatim `quotes`); 1-line `now` for newly revealed minor people; never the player's character. Carry forward what still matters rather than reducing a whole Scene to one trivial detail.
   - `beliefs`: `open` (`holder`, `what`, `true`, `quotes`) / `close` (id, `why`, `quotes`) for non-player knowledge or false beliefs.

@@ -327,8 +327,9 @@ function standingLayer(state: State, beside: Beside, reader: Reader, here: strin
     storySoFarPart(state),
     steers ? outlinePart(state, reader, here) : null,
     steers ? part("threads", "What is developing in the World on its own.", state.threads.map(thread => `- ${thread.name}: ${sentence(thread.now)}`), LIMITS.parts.threads, "first", true) : null,
-    // Chronicler already receives the full untruncated <engagements_on> list with E1..En labels in its moment layer.
-    reader === "chronicler" ? null : calendarOf(state, reader, at),
+    // Chronicler receives the full <engagements_on> list in its moment layer; Rephraser (reader === "actor") stays
+    // grounded in played canon without future calendar items (docs/adr/0026).
+    reader === "chronicler" || reader === "actor" ? null : calendarOf(state, reader, at),
     wishesPart(beside, reader),
     livesPart(state, reader, here, scene),
     betweenPart(state, reader, here),

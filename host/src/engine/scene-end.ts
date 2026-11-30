@@ -96,6 +96,39 @@ export function endedScene(mac: Mac, head: string, state: State): Entry[] {
   return start >= 0 ? path.slice(start, closed + 1) : [];
 }
 
+/** Piecewise timeline of every location visited during a Scene (docs/adr/0026). */
+export function scenePlaceSpans(
+  entries: Entry[],
+  endedAt: string,
+  fallback?: { place: string; at: string } | null
+): { place: string; from: string; until: string }[] {
+  const spans: { place: string; from: string; until: string }[] = [];
+  let place: string | null = null;
+  let from: string | null = null;
+  const clampEnd = (start: string, end: string) => {
+    const a = parseStoryTime(start);
+    const b = parseStoryTime(end);
+    return a && b && minutesOf(b) < minutesOf(a) ? start : end;
+  };
+  for (const entry of entries) {
+    if (entry.payload.kind === "scene_opened") {
+      place = entry.payload.place;
+      from = entry.payload.at;
+    } else if (entry.payload.kind === "beat_note" && entry.payload.place && place && from && entry.payload.place !== place) {
+      const at = clampEnd(from, entry.payload.clock);
+      spans.push({ place, from, until: at });
+      place = entry.payload.place;
+      from = at;
+    }
+  }
+  if (place && from) {
+    spans.push({ place, from, until: clampEnd(from, endedAt) });
+  } else if (fallback) {
+    spans.push({ place: fallback.place, from: fallback.at, until: clampEnd(fallback.at, endedAt) });
+  }
+  return spans;
+}
+
 /** What was on between [from] and [until] that he was not at: Engagements, the plan's Scenes, and what was on. */
 function missed(state: State, from: string, until: string, there: { place: string; from: string; until: string }[], chosen: string | null): Missed[] {
   const fromTime = parseStoryTime(from);
@@ -105,9 +138,9 @@ function missed(state: State, from: string, until: string, there: { place: strin
     return parsed !== null && fromTime !== null && untilTime !== null && minutesOf(parsed) >= minutesOf(fromTime) && minutesOf(parsed) < minutesOf(untilTime);
   };
   return [
-    ...missedBetween(state, from, until, there).map(({ engagement, at }) => ({ at, place: engagement.place, what: engagement.what, who: engagement.who, expected: engagement.expected })),
-    ...(state.plan?.scenes ?? []).filter(scene => !state.played.includes(scene.id) && scene.id !== chosen && inSpan(scene.at)).map(scene => ({ at: scene.at, place: scene.place, what: scene.headline, who: scene.who, expected: false })),
-    ...state.on.filter(item => inSpan(item.at)).map(item => ({ at: item.at, place: item.place, what: item.what, who: item.who, expected: false }))
+    ...missedBetween(state, from, until, there).map(({ engagement, at }) => ({ engagementId: engagement.id, at, place: engagement.place, what: engagement.what, who: engagement.who, expected: engagement.expected })),
+    ...(state.plan?.scenes ?? []).filter(scene => !state.played.includes(scene.id) && scene.id !== chosen && inSpan(scene.at)).map(scene => ({ engagementId: null, at: scene.at, place: scene.place, what: scene.headline, who: scene.who, expected: false })),
+    ...state.on.filter(item => inSpan(item.at)).map(item => ({ engagementId: null, at: item.at, place: item.place, what: item.what, who: item.who, expected: false }))
   ];
 }
 
@@ -131,10 +164,15 @@ export function sceneEndWeave(mac: Mac, head: string, state: State): WeaveAsk {
   const startTime = scene ? parseStoryTime(scene.at) : null;
   const endTime = parseStoryTime(ended);
   const longInSceneSpan = startTime !== null && endTime !== null && (endTime.day > startTime.day || minutesOf(endTime) - minutesOf(startTime) >= 240);
-  const from = behind ? state.worldAt : longInSceneSpan && scene ? scene.at : ended;
-  const there = scene ? [{ place: scene.place, from: scene.at, until: ended }] : [];
+  let from = behind ? state.worldAt : longInSceneSpan && scene ? scene.at : ended;
+  const entries = endedScene(mac, head, state);
+  const there = scene ? scenePlaceSpans(entries, ended, scene) : [];
+  const items = missed(state, behind ? state.worldAt : scene?.at ?? from, state.clock, there, null);
+  for (const item of items) {
+    if (before(item.at, from)) from = item.at;
+  }
   const storyId = mac.tree.entry(head)?.storyId;
-  return { state, ...(storyId ? { beside: besideOf(mac, storyId, head) } : {}), from, until: state.clock, gap: false, scene: endedScene(mac, head, state), missed: missed(state, behind ? state.worldAt : scene?.at ?? from, state.clock, there, null) };
+  return { state, ...(storyId ? { beside: besideOf(mac, storyId, head) } : {}), from, until: state.clock, gap: false, scene: entries, missed: items };
 }
 
 /**

@@ -101,6 +101,8 @@ export interface SceneClosed {
   kind: "scene_closed";
   /** The player ended it, or the player's Move left it for something else, straight into the next. The Story never closes a Scene. */
   by: "player" | "move";
+  /** Authoritative Scene end time ("Day N HH:MM") confirmed or adjusted by the player (docs/adr/0026). */
+  endedAt?: string;
 }
 
 export interface FocusSet {
@@ -166,6 +168,25 @@ export interface ReplyWritten {
 }
 
 /**
+ * Chronicler change to an existing Engagement or one of its occurrences (docs/adr/0026).
+ * Preserves the legacy `{ engagement, to }` shape so historical entries on disk replay cleanly.
+ */
+export type EngagementChange =
+  | { engagement: string; to: string }
+  | { engagement: string; status: "fulfilled" | "skipped"; occurrenceAt: string; quotes: Quote[] }
+  | { engagement: string; status: "rescheduled"; to: string; quotes: Quote[] }
+  | { engagement: string; status: "cancelled"; quotes: Quote[] };
+
+/** Weaver resolution of a calendar occurrence falling inside a woven span (docs/adr/0026). */
+export interface ResolvedOccurrence {
+  engagementId: string;
+  at: string;
+  outcome: "attended" | "missed" | "already_played";
+  happenedId: string | null;
+  note?: string;
+}
+
+/**
  * The Chronicler's record of a Scene still being played, once it has run past the length it can be carried word for
  * word (the-storys-mind design decision 8): recorded as a finished Scene is, once, before the Writer plans the next
  * Reply. Its truth and Moments join the State; the Scene's end records only what came after [through].
@@ -182,7 +203,7 @@ export interface SceneRecorded {
   known: { who: string; now: string }[];
   bonds: { who: string; standing: string; turn: string }[];
   engagements: Engagement[];
-  changed: { engagement: string; to: string }[];
+  changed: EngagementChange[];
   truth: TruthUpdate;
   dropped: string[];
   callId: string;
@@ -216,7 +237,7 @@ export interface Chronicle {
   known: { who: string; now: string }[];
   bonds: { who: string; standing: string; turn: string }[];
   engagements: Engagement[];
-  changed: { engagement: string; to: string }[];
+  changed: EngagementChange[];
   /** What the Scene changed in the truth (openspec the-truth). */
   truth: TruthUpdate;
   dropped: string[];
@@ -255,6 +276,8 @@ export interface WorldMoved {
   happened: Happened[];
   meanwhile: MeanwhileLine[];
   on: { id: string; at: string; place: string; what: string; who: string[] }[];
+  /** Calendar occurrences explicitly accounted for during this span (docs/adr/0026). */
+  resolved?: ResolvedOccurrence[];
   /** What the span changed in the truth, off the page. */
   truth: TruthUpdate;
   dropped: string[];

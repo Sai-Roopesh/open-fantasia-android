@@ -89,7 +89,7 @@ describe("a Scene's end, step by step (docs/adr/0016)", () => {
   const note = "A note under the door: \"My office, nine o'clock.\" M. McGonagall.";
   const noteUnderTheDoor = weave({
     lives: [{ who: "Minerva McGonagall", where: "her office", doing: "waiting for accounts of the troll", after: "The truth about the troll" }],
-    happened: [{ id: "H1", what: "McGonagall slid a note under Roopesh's door.", at: "Day 4 06:45", where: "the boys' dormitory", known_to: ["Minerva McGonagall", "Roopesh Gantasala"], landmark: null, move: null, missed: null }],
+    happened: [{ id: "H1", what: "McGonagall slid a note under Roopesh's door.", at: "Day 4 06:45", where: "the boys' dormitory", known_to: ["Minerva McGonagall", "Roopesh Gantasala"], landmark: null, move: null }],
     meanwhile: [{ text: note, how: "seen", happened: "H1", told_by: null, about: ["Minerva McGonagall"], engagement: null }]
   });
 
@@ -349,7 +349,7 @@ describe("what the World may write (openspec living-world)", () => {
   // THEN the Tournament begins
   it("living-world › Landmarks arrive on their date › The Triwizard comes anyway", async () => {
     const tournament = { name: "the Triwizard Tournament", at: "Day 4 06:00", what: "The Goblet of Fire is lit in the Great Hall." };
-    const begins = weave({ happened: [{ id: "H1", what: "The Goblet of Fire was lit in the Great Hall; the Tournament began.", at: "Day 4 06:00", where: "the Great Hall", known_to: [], landmark: "the Triwizard Tournament", move: null, missed: null }] });
+    const begins = weave({ happened: [{ id: "H1", what: "The Goblet of Fire was lit in the Great Hall; the Tournament began.", at: "Day 4 06:00", where: "the Great Hall", known_to: [], landmark: "the Triwizard Tournament", move: null }] });
     const { models, state, view } = await night([weave(), begins], [tournament]);
     expect(models.weaver.requests[1]!.prompt).toContain("happened: the Triwizard Tournament falls in the span (Saturday 7 September 1991, 6:00 am) and has not happened; write it, with landmark set to its name");
     expect(state().facts.filter(fact => fact.landmark)).toEqual([expect.objectContaining({ landmark: "the Triwizard Tournament", at: "Day 4 06:00" })]);
@@ -379,7 +379,7 @@ describe("what the World may write (openspec living-world)", () => {
   it("day-view › Meanwhile shows only what the Player Character knows › Quirrell's night stays hidden", async () => {
     const hidden = weave({
       threads: [{ name: "Quirrell and the third-floor door", now: "He has tried the wards twice and scorched the door" }],
-      happened: [{ id: "H1", what: "Quirrell tested the third-floor door and scorched it.", at: "Day 4 02:00", where: "the third-floor corridor", known_to: ["Quirinus Quirrell"], landmark: null, move: null, missed: null }]
+      happened: [{ id: "H1", what: "Quirrell tested the third-floor door and scorched it.", at: "Day 4 02:00", where: "the third-floor corridor", known_to: ["Quirinus Quirrell"], landmark: null, move: null }]
     });
     const { view, mac, storyId, state } = await night([hidden]);
     expect(view().day_view).toMatchObject({ scene_end: { step: null, failed: null }, meanwhile: [] });
@@ -395,7 +395,7 @@ describe("what the World may write (openspec living-world)", () => {
   it("living-world › The background reaches the player only through the Story › Discovering Quirrell", async () => {
     const hidden = weave({
       threads: [{ name: "Quirrell and the third-floor door", now: "Weeks of testing the wards; the door is scorched" }],
-      happened: [{ id: "H1", what: "Quirrell tested the wards on the third-floor door again and scorched it.", at: "Day 4 02:00", where: "the third-floor corridor", known_to: ["Quirinus Quirrell"], landmark: null, move: null, missed: null }]
+      happened: [{ id: "H1", what: "Quirrell tested the wards on the third-floor door again and scorched it.", at: "Day 4 02:00", where: "the third-floor corridor", known_to: ["Quirinus Quirrell"], landmark: null, move: null }]
     });
     const scorched = writer(10, { frame: { title: "The long way", place: "The third-floor corridor", purpose: "p", exit: "e" }, note: "The third-floor door is scorched black around the lock, still warm.", intensity: 3 });
     const played = playable(afterCurfew(), { weaver: [hidden], writer: [writer(10), scorched] });

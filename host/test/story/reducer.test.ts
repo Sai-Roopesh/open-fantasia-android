@@ -262,8 +262,8 @@ describe("the State, one fold of the Path (docs/adr/0015)", () => {
   it("counts a choice for one of the plan's Scenes as played, and the Engagement time it keeps as kept", () => {
     const after = play(closed(), { kind: "move", text: "I go to the dining car.", choice: { kind: "go", place: "The dining car", at: "Day 2 08:00", who: [], scene: "s1.1", engagement: "g-tea" } });
     expect(after.played).toEqual(["s1.1"]);
-    expect(after.kept).toEqual(["g-tea@Day 2 08:00"]);
-    expect(play(closed(), { kind: "move", text: "I sleep in." })).toMatchObject({ played: [], kept: [] });
+    expect(after.occurrences["g-tea@Day 2 08:00"]).toMatchObject({ engagementId: "g-tea", at: "Day 2 08:00", status: "chosen", by: "choice" });
+    expect(play(closed(), { kind: "move", text: "I sleep in." })).toMatchObject({ played: [], occurrences: {} });
   });
 
   it("takes the routine; the brief and reactions are kept beside the Story, not on the Path (docs/adr/0020)", () => {

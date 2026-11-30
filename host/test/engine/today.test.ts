@@ -17,7 +17,7 @@ const plan = {
 /** The World overnight: McGonagall's note summons him at 9:00, and the twins are buying the first round at 8:00 pm. */
 const overnight = {
   lives: [], threads: [],
-  happened: [{ id: "H1", what: "McGonagall left a note for Roopesh: his account of the troll, in her office, at nine.", at: "Day 4 07:00", where: "The Gryffindor common room", known_to: ["Minerva McGonagall", "Roopesh Gantasala"], landmark: null, move: null, missed: null }],
+  happened: [{ id: "H1", what: "McGonagall left a note for Roopesh: his account of the troll, in her office, at nine.", at: "Day 4 07:00", where: "The Gryffindor common room", known_to: ["Minerva McGonagall", "Roopesh Gantasala"], landmark: null, move: null }],
   meanwhile: [{ text: "McGonagall's note: your account of the troll, my office, nine o'clock.", how: "told", happened: "H1", told_by: "Minerva McGonagall", about: ["Minerva McGonagall"],
     engagement: { what: "Your account of the troll. Hermione goes in first.", at: "Day 4 09:00", place: "McGonagall's office", who: ["Minerva McGonagall", "Hermione Granger"], expected: true, every: null } }],
   on: [{ at: "Day 4 20:00", place: "The Three Broomsticks", what: "Fred and George are buying the first round.", who: ["Harry Potter"] }]

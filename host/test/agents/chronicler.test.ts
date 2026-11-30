@@ -167,8 +167,8 @@ describe("Engagements in the record (docs/adr/0011)", () => {
     expect(checked.dropped).toEqual([
       "engagements[1]: \"Meet me at the canteen at six.\" is not in P3",
       "engagements[1]: it was not arranged on the page",
-      "engagements[2]: \"Day 1 20:00\" is not a time after the Scene began",
-      "engagements[3]: \"tomorrow evening\" is not a time after the Scene began"
+      "engagements[2]: \"Day 1 20:00\" is not a future time after the Scene ended",
+      "engagements[3]: \"tomorrow evening\" is not a future time after the Scene ended"
     ]);
   });
 
@@ -179,9 +179,16 @@ describe("Engagements in the record (docs/adr/0011)", () => {
     const given = ask(story);
     expect(chroniclerPrompt(given, []).prompt).toContain("<engagements_on>\nE1: Tea at the canteen. Friday 17 July 2026, 6:00 pm, The Shimla station canteen\nE2: A walk on the Ridge. Saturday 18 July 2026, 7:00 am, every week, The Ridge\n</engagements_on>");
     const words = [{ entry: "P5", text: "Meera laughs into her collar." }];
-    const checked = checkChronicle(given, [], answer({ changed: [{ engagement: "E1", to: "off", quotes: words }, { engagement: "E2", to: "Day 3 08:00", quotes: words }, { engagement: "E7", to: "off", quotes: words }] }));
-    expect(checked.ok && checked.value.changed).toEqual([{ engagement: "g-canteen", to: "off" }, { engagement: "g-walk", to: "Day 3 08:00" }]);
-    expect(checked.ok && checked.dropped).toEqual(["changed: E7 to \"off\" is not a change of one shown"]);
+    const checked = checkChronicle(given, [], answer({ changed: [
+      { engagement: "E1", status: "cancelled", to: null, quotes: words },
+      { engagement: "E2", status: "rescheduled", to: "Day 3 08:00", quotes: words },
+      { engagement: "E7", status: "cancelled", to: null, quotes: words }
+    ] }));
+    expect(checked.ok && checked.value.changed).toEqual([
+      { engagement: "g-canteen", status: "cancelled", quotes: [{ entry: passages(given.scene)[4]!.entry.id, text: "Meera laughs into her collar." }] },
+      { engagement: "g-walk", status: "rescheduled", to: "Day 3 08:00", quotes: [{ entry: passages(given.scene)[4]!.entry.id, text: "Meera laughs into her collar." }] }
+    ]);
+    expect(checked.ok && checked.dropped).toEqual(["changed[2]: E7 is not one of the shown engagements"]);
   });
 });
 

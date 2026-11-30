@@ -74,7 +74,7 @@ describe("an Engagement is recorded where it is made (openspec living-world)", (
   // THEN no Engagement of his is recorded
   it("living-world › An Engagement is recorded where it is made › Arranged behind his back", async () => {
     const owlery = { answer: JSON.stringify({ lives: [], threads: [], meanwhile: [], on: [],
-      happened: [{ id: "H1", what: "Pansy and Draconia agreed to meet at the Owlery at six.", at: "Day 5 08:30", where: "The Slytherin common room", known_to: ["Draconia Malfoy"], landmark: null, move: null, missed: null }] }) };
+      happened: [{ id: "H1", what: "Pansy and Draconia agreed to meet at the Owlery at six.", at: "Day 5 08:30", where: "The Slytherin common room", known_to: ["Draconia Malfoy"], landmark: null, move: null }] }) };
     const story = hogwartsStoryFile({ title: "The price of a slap", place: "The Great Hall", at: "Day 5 07:30", who: ["Draconia Malfoy"], prose: "Draconia sits down opposite him without asking." });
     const { play, engine, storyId, head, state } = playable(story, { weaver: [owlery] });
     await play("I finish my toast and leave.");
@@ -119,7 +119,7 @@ function plan(scenes: Record<string, unknown>[], changes: Record<string, unknown
   }) };
 }
 
-const happened = (changes: Record<string, unknown>) => ({ id: "H1", what: "Draconia pushed a note under his door.", at: "Day 4 07:00", where: "The boys' dormitory", known_to: ["Draconia Malfoy", "Roopesh Gantasala"], landmark: null, move: null, missed: null, ...changes });
+const happened = (changes: Record<string, unknown>) => ({ id: "H1", what: "Draconia pushed a note under his door.", at: "Day 4 07:00", where: "The boys' dormitory", known_to: ["Draconia Malfoy", "Roopesh Gantasala"], landmark: null, move: null, ...changes });
 const note = (engagement: Record<string, unknown>) => ({ text: "A note under the door: \"Library. Ten o'clock.\" D.M.", how: "seen", happened: "H1", told_by: null, about: ["Draconia Malfoy"], engagement });
 const atTen = { what: "Draconia, in the library, about the note.", at: "Day 4 10:00", place: "The library", who: ["Draconia Malfoy"], expected: true, every: null };
 
@@ -238,7 +238,7 @@ describe("weekly, and called off (openspec day-view: What he has arranged is on)
     const dismissal = "\"Don't bother coming on Wednesday. Or any Wednesday.\"";
     // The second Scene opens with his Move, and her answer is its second passage.
     const calledOff = { answer: JSON.stringify({ summary: "Draconia called the Wednesdays off.", paragraph: "At lunch Draconia called the Wednesdays off.", moments: [], told: [], known: [], bonds: [], engagements: [],
-      changed: [{ engagement: "E1", to: "off", quotes: [{ entry: "P2", text: dismissal }] }] }) };
+      changed: [{ engagement: "E1", status: "cancelled", to: null, quotes: [{ entry: "P2", text: dismissal }] }] }) };
     const story = hogwartsStoryFile({ title: "The price of a slap", place: "The Great Hall", at: "Day 5 07:30", who: ["Draconia Malfoy"], prose: "Draconia sits down opposite him without asking." });
     const { play, engine, storyId, head, view, state } = playable(story, {
       actor: [{ answer: `She does not look up from her toast. ${ORDER}` }, { answer: "She looks at him, and waits." }, { answer: `She says it to the window. ${dismissal}` }],

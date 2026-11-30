@@ -223,7 +223,7 @@ describe("stories › Anything can be edited or created in the app: the time", (
   /** The World overnight: McGonagall's note summons him at 9:00 on Saturday, and Draconia is at the owlery on Sunday. */
   const overnight = {
     lives: [], threads: [],
-    happened: [{ id: "H1", what: "McGonagall left a note for Roopesh.", at: "Day 4 07:00", where: "The Gryffindor common room", known_to: ["Minerva McGonagall", "Roopesh Gantasala"], landmark: null, move: null, missed: null }],
+    happened: [{ id: "H1", what: "McGonagall left a note for Roopesh.", at: "Day 4 07:00", where: "The Gryffindor common room", known_to: ["Minerva McGonagall", "Roopesh Gantasala"], landmark: null, move: null }],
     meanwhile: [{ text: "McGonagall's note: your account of the troll, my office, nine o'clock.", how: "told", happened: "H1", told_by: "Minerva McGonagall", about: ["Minerva McGonagall"],
       engagement: { what: "Your account of the troll.", at: "Day 4 09:00", place: "McGonagall's office", who: ["Minerva McGonagall", "Hermione Granger"], expected: true, every: null } }],
     on: [{ at: "Day 5 10:00", place: "The owlery", what: "Draconia sends a letter home.", who: ["Draconia Malfoy"] }]

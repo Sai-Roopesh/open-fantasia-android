@@ -750,10 +750,10 @@ class FantasiaModel(private val link: FantasiaLink, private val previouslyStore:
         }
     }
 
-    fun endScene() {
+    fun endScene(endedAt: String? = null) {
         val scene = mutable.value.scene ?: return
         if (scene.dayView != null) return
-        changeScene { link.endScene(it.storyID, EndSceneRequest(after = it.headEntryID)) }
+        changeScene { link.endScene(it.storyID, EndSceneRequest(after = it.headEntryID, endedAt = endedAt)) }
     }
 
     private fun changeScene(command: suspend (SceneView) -> Unit) {

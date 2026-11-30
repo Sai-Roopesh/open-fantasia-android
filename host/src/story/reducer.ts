@@ -3,7 +3,7 @@ import { currentAct } from "./outline.js";
 import { applyTruth, emptyTruth, emptyUpdate, type TruthState } from "./truth.js";
 import { nextFreeAfter } from "../time.js";
 import type { BeatNote, Chronicle, DirectorPlan, Entry, SceneOpened, SceneRecorded, StoryFolded, StorySetUp, WorldMoved } from "./entries.js";
-import type { CurrentScene, Fact, ModelChoice, Person, SceneEndStep, State, Told } from "./state.js";
+import type { CurrentScene, Fact, ModelChoice, OccurrenceResolution, Person, SceneEndStep, State, Told } from "./state.js";
 
 /** How many earlier plans' Scenes the Director is shown, so it does not repeat a shape (one-truth design decision 6). */
 export const RECENT_PLANS = 3;
@@ -32,11 +32,12 @@ export function apply(state: State | null, entry: Entry): State {
       return { ...state, pendingDirection: { text: payload.direction, remember: payload.remember } };
     case "scene_closed": {
       const scene = inScene(state);
+      const endedAt = payload.endedAt ?? state.clock;
       return {
         ...state,
         // A Move that leaves goes straight into the next Scene: no time passes to when he is next free.
-        clock: payload.by === "move" ? state.clock : nextFreeAfter(state.clock),
-        scene: { ...scene, closed: payload.by, endedAt: state.clock, focus: null, linger: false, ended: [] },
+        clock: payload.by === "move" ? endedAt : nextFreeAfter(endedAt),
+        scene: { ...scene, closed: payload.by, endedAt, focus: null, linger: false, ended: [] },
         curve: [...state.curve, { scene: scene.number, title: scene.title, peak: scene.peak }]
       };
     }
@@ -49,9 +50,21 @@ export function apply(state: State | null, entry: Entry): State {
     case "move": {
       const choice = payload.choice;
       if (!choice) return state;
+      const occurrences = choice.engagement && choice.at
+        ? {
+            ...state.occurrences,
+            [`${choice.engagement}@${choice.at}`]: {
+              engagementId: choice.engagement,
+              at: choice.at,
+              status: "chosen" as const,
+              scene: state.scene?.number ?? 0,
+              by: "choice" as const
+            }
+          }
+        : state.occurrences;
       return {
         ...state,
-        kept: choice.engagement && choice.at ? [...state.kept, `${choice.engagement}@${choice.at}`] : state.kept,
+        occurrences,
         played: choice.scene ? [...state.played, choice.scene] : state.played
       };
     }
@@ -156,15 +169,34 @@ function chronicled(state: State, record: Chronicle, entryId: string): State {
   const known = { ...state.known };
   for (const line of record.known) known[line.who] = { text: line.now, from };
   let calendar = [...state.calendar, ...record.engagements];
+  const occurrences: Record<string, OccurrenceResolution> = { ...state.occurrences };
   for (const change of record.changed) {
-    calendar = change.to === "off" ? calendar.filter(item => item.id !== change.engagement) : calendar.map(item => (item.id === change.engagement ? { ...item, at: change.to } : item));
+    if ("status" in change) {
+      if (change.status === "cancelled") {
+        calendar = calendar.filter(item => item.id !== change.engagement);
+      } else if (change.status === "rescheduled") {
+        calendar = calendar.map(item => (item.id === change.engagement ? { ...item, at: change.to } : item));
+      } else if (change.status === "fulfilled" || change.status === "skipped") {
+        occurrences[`${change.engagement}@${change.occurrenceAt}`] = {
+          engagementId: change.engagement,
+          at: change.occurrenceAt,
+          status: change.status === "fulfilled" ? "fulfilled_on_page" : "skipped",
+          scene: record.scene,
+          by: "chronicle"
+        };
+      }
+    } else {
+      calendar = change.to === "off"
+        ? calendar.filter(item => item.id !== change.engagement)
+        : calendar.map(item => (item.id === change.engagement ? { ...item, at: change.to } : item));
+    }
   }
   const act = currentAct(state.outline);
   // The Act it was played in, so the Folder knows which Scenes to gather when the Act ends.
   const paragraph: Told = { from: at, until: scene?.endedAt ?? state.clock, text: record.paragraph, scene: from, who: scene?.met ?? [], ...(act ? { act: { number: act.number, title: act.title } } : {}) };
   void entryId;
   return {
-    ...state, facts, bonds, known, calendar,
+    ...state, facts, bonds, known, calendar, occurrences,
     // A record kept before the truth was (an old Path left by a rebuild) changes nothing in it.
     truth: applyTruth(state.truth, record.truth ?? emptyUpdate(), record.scene),
     storySoFar: { ...state.storySoFar, scenes: [...state.storySoFar.scenes, paragraph] },
@@ -218,8 +250,22 @@ function woven(state: State, record: WorldMoved): State {
   // What reached him: he knows it now.
   for (const line of record.meanwhile) facts = facts.map(fact => (fact.id === line.fact && !fact.knownTo.includes(pc) ? { ...fact, knownTo: [...fact.knownTo, pc] } : fact));
   const engagements = record.meanwhile.flatMap(line => (line.engagement ? [line.engagement] : []));
+  const occurrences: Record<string, OccurrenceResolution> = { ...state.occurrences };
+  for (const item of record.resolved ?? []) {
+    const key = `${item.engagementId}@${item.at}`;
+    if (occurrences[key]?.status === "fulfilled_on_page") continue;
+    occurrences[key] = {
+      engagementId: item.engagementId,
+      at: item.at,
+      status: item.outcome === "attended" ? "attended_in_gap" : item.outcome === "already_played" ? "already_resolved" : "missed",
+      scene: record.scene,
+      by: "weaver",
+      ...(item.happenedId ? { happenedId: item.happenedId } : {}),
+      ...(item.note ? { note: item.note } : {})
+    };
+  }
   return {
-    ...state, lives, threads, facts,
+    ...state, lives, threads, facts, occurrences,
     // A record kept before the truth was (an old Path left by a rebuild) changes nothing in it.
     truth: applyTruth(state.truth, record.truth ?? emptyUpdate(), record.scene),
     meanwhile: [...state.meanwhile, ...record.meanwhile.map(line => ({ text: line.text, how: line.how, fact: line.fact, toldBy: line.toldBy, about: line.about, scene: record.scene, gap: record.gap }))],
@@ -319,7 +365,7 @@ function setUp({ storyFile, portraits }: StorySetUp): State {
     threads: (file.threads ?? []).map(thread => ({ name: thread.name, now: thread.now })),
     lives: {}, facts: [], meanwhile: [], bonds, known, calendar: [], on: [], plan: null, recentPlans: [],
     truth: { ...emptyTruth(), rules: startingRules(file), beliefs: startingBeliefs(file) }, outline: null,
-    storySoFar: { acts: [], weeks: [], scenes: [] }, curve: [], recorded: [], kept: [], played: [], introduced: [],
+    storySoFar: { acts: [], weeks: [], scenes: [] }, curve: [], recorded: [], occurrences: {}, played: [], introduced: [],
     scene: null, pendingDirection: null
   };
 }

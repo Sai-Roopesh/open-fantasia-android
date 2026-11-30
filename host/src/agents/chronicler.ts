@@ -2,14 +2,15 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import type { Models } from "../models/model-call.js";
 import { nothingBeside } from "../story/beside.js";
-import type { Chronicle, Entry, Moment } from "../story/entries.js";
+import type { Chronicle, EngagementChange, Entry, Moment } from "../story/entries.js";
 import type { Engagement, Fact, ModelChoice, Quote, State } from "../story/state.js";
 import { minutesOf, parseStoryTime } from "../time.js";
-import { engagementsAhead } from "../story/day.js";
+import { engagementsForChronicle } from "../story/day.js";
+import { samePlace } from "../story/places.js";
 import { livedAs, tierOf, tiers } from "../story/relevance.js";
 import { asCall, join, layers, recallFacts, say, section, splitMoveNote } from "../context/lens.js";
 import { claimsAboutPlayer, playerNames } from "./deciding.js";
-import { matches, namer, oneOf, peopleEnum, storyTime, text, timeFormat, wordCount } from "./format.js";
+import { matches, namer, nullable, oneOf, peopleEnum, storyTime, text, timeFormat, wordCount } from "./format.js";
 import { BUDGETS, runAgent, type Checked, type ToolKit } from "./step.js";
 import { checkTruth, truthFormat, type RawTruth } from "./truth-record.js";
 
@@ -52,7 +53,7 @@ interface Raw {
   known: { who: string; now: string }[];
   bonds: { who: string; standing: string; turn: string }[];
   engagements: { what: string; at: string; place: string; who: string[]; expected: boolean; every: "week" | null; quotes: { entry: string; text: string }[] }[];
-  changed: { engagement: string; to: string; quotes: { entry: string; text: string }[] }[];
+  changed: { engagement: string; status: "fulfilled" | "rescheduled" | "skipped" | "cancelled"; to: string | null; quotes: { entry: string; text: string }[] }[];
   /** Kept by a model that keeps to the format; a record without it changes nothing in the truth. */
   truth?: RawTruth;
 }
@@ -131,8 +132,8 @@ export function chronicleFormat(state: State, labels: string[], moments: Fact[],
       told: { type: "array", items: { type: "object", additionalProperties: false, required: ["moment", "to"], properties: { moment: oneOf(moments.map((_, index) => `M${index + 1}`)), to: { type: "array", items: people } } } },
       known: { type: "array", items: { type: "object", additionalProperties: false, required: ["who", "now"], properties: { who: people, now: text } } },
       bonds: { type: "array", items: { type: "object", additionalProperties: false, required: ["who", "standing", "turn"], properties: { who: people, standing: text, turn: text } } },
-      engagements: { type: "array", items: { type: "object", additionalProperties: false, required: ["what", "at", "place", "who", "expected", "every", "quotes"], properties: { what: text, at: timeFormat(state), place: text, who: { type: "array", items: people }, expected: { type: "boolean" }, every: { type: ["string", "null"], enum: ["week", null] }, quotes: { type: "array", items: quote } } } },
-      changed: { type: "array", items: { type: "object", additionalProperties: false, required: ["engagement", "to", "quotes"], properties: { engagement: oneOf(engagements), to: timeFormat(state, ", or off"), quotes: { type: "array", items: quote } } } },
+      engagements: { type: "array", items: { type: "object", additionalProperties: false, required: ["what", "at", "place", "who", "expected", "every", "quotes"], properties: { what: text, at: timeFormat(state, ", strictly after this Scene ends"), place: text, who: { type: "array", items: people }, expected: { type: "boolean" }, every: { type: ["string", "null"], enum: ["week", null] }, quotes: { type: "array", items: quote } } } },
+      changed: { type: "array", items: { type: "object", additionalProperties: false, required: ["engagement", "status", "to", "quotes"], properties: { engagement: oneOf(engagements), status: { type: "string", enum: ["fulfilled", "rescheduled", "skipped", "cancelled"] }, to: nullable(timeFormat(state, ", required only when status is rescheduled")), quotes: { type: "array", items: quote } } } },
       truth: truthFormat(state, quote)
     }
   } as const;
@@ -169,8 +170,8 @@ export function chroniclerPrompt(ask: ChronicleAsk, moments: Fact[]): { system: 
   const layered = layers(state, nothingBeside(), "chronicler", present, [], [
     section("people_in_the_scene", [...met.map(person), elsewhere.length ? `Close, and not in the Scene: ${elsewhere.join(", ")}.` : ""].filter(Boolean).join("\n")),
     section("known_moments", moments.map((fact, index) => `M${index + 1} (Scene ${fact.scene}; known to ${fact.knownTo.join(", ")}): ${fact.what}`).join("\n")),
-    // Every Engagement on, by the label a record changes it by: the calendar where things stand tells only the first few.
-    section("engagements_on", engagementsAhead(state).map(({ engagement, next }, index) => `E${index + 1}: ${engagement.what} ${say(state, next)}${engagement.every ? ", every week" : ""}, ${engagement.place}`).join("\n")),
+    // Every relevant Engagement (including those falling during this Scene), by the label a record updates it by.
+    section("engagements_on", engagementsForChronicle(state).map(({ engagement, at, duringScene }, index) => `E${index + 1}: ${engagement.what} ${say(state, at)}${engagement.every ? ", every week" : ""}, ${engagement.place}${duringScene ? " [during this Scene]" : ""}`).join("\n")),
     recorded ? section("recorded_so_far", `The Scene ran long, and was recorded while it was played, as far as the passage before P1: ${recorded.paragraph} What that record kept is kept already.`) : null,
     section("task", ask.soFar
       ? "The Scene is still being played. Extend its cumulative record through the new passages below: the paragraph must retain the earlier record and incorporate what happened since. Record only NEW Moments, Bond turns, Engagements and truth changes from these new passages; earlier facts are already kept. Do not close the Scene."
@@ -185,7 +186,7 @@ export function chroniclerPrompt(ask: ChronicleAsk, moments: Fact[]): { system: 
 export function checkChronicle(ask: ChronicleAsk, moments: Fact[], answer: unknown): Checked<ChronicleRecord> {
   const { state } = ask;
   const items = passages(toRecord(ask));
-  const shown = engagementsAhead(state);
+  const shown = engagementsForChronicle(state);
   const asked = chronicleFormat(state, items.map(item => item.label), moments, shown.map((_, index) => `E${index + 1}`));
   // A record that says nothing of the truth is still a record: it changes nothing in the truth (docs/adr/0012).
   const format = matches<Raw>({ ...asked, required: asked.required.filter(key => key !== "truth") }, answer);
@@ -215,7 +216,7 @@ export function checkChronicle(ask: ChronicleAsk, moments: Fact[], answer: unkno
     return [];
   });
   const named = namer(state, dropped, "people");
-  const sceneStart = parseStoryTime(state.scene?.at ?? state.clock);
+  const sceneEnd = parseStoryTime(ask.soFar ? state.clock : (state.scene?.endedAt ?? state.clock));
 
   const recorded: Moment[] = raw.moments.slice(0, 5).flatMap((moment, index) => {
     const quotes = quotesOf(`moments[${index}]`, moment.quotes);
@@ -233,16 +234,46 @@ export function checkChronicle(ask: ChronicleAsk, moments: Fact[], answer: unkno
   const engagements: Engagement[] = raw.engagements.flatMap((item, index) => {
     const at = storyTime(item.at, state.dayOne);
     const time = at ? parseStoryTime(at) : null;
-    if (!time || (sceneStart && minutesOf(time) < minutesOf(sceneStart))) return (dropped.push(`engagements[${index}]: "${item.at}" is not a time after the Scene began`), []);
+    if (!time || (sceneEnd && minutesOf(time) <= minutesOf(sceneEnd))) {
+      dropped.push(`engagements[${index}]: "${item.at}" is not a future time after the Scene ended`);
+      return [];
+    }
     const quotes = quotesOf(`engagements[${index}]`, item.quotes);
     if (!quotes.length) return (dropped.push(`engagements[${index}]: it was not arranged on the page`), []);
-    return [{ id: `g-${randomUUID().slice(0, 8)}`, what: item.what.trim(), at: at as string, place: item.place.trim(), who: named(item.who), expected: item.expected, every: item.every, quotes }];
+    const place = item.place.trim();
+    const who = named(item.who);
+    const duplicateIndex = shown.findIndex(existing => {
+      const existingTime = parseStoryTime(existing.at);
+      if (!existingTime || Math.abs(minutesOf(existingTime) - minutesOf(time)) > 60) return false;
+      return samePlace(existing.engagement.place, place);
+    });
+    if (duplicateIndex >= 0) {
+      dropped.push(`engagements[${index}]: duplicates E${duplicateIndex + 1} already on the calendar`);
+      return [];
+    }
+    return [{ id: `g-${randomUUID().slice(0, 8)}`, what: item.what.trim(), at: at as string, place, who, expected: item.expected, every: item.every, quotes }];
   });
-  const changed = raw.changed.flatMap(item => {
+  const changed: EngagementChange[] = raw.changed.flatMap<EngagementChange>((item, index) => {
     const on = shown[Number(item.engagement.slice(1)) - 1];
-    const to = item.to.trim().toLowerCase() === "off" ? "off" : storyTime(item.to, state.dayOne);
-    if (!on || !to) return (dropped.push(`changed: ${item.engagement} to "${item.to}" is not a change of one shown`), []);
-    return [{ engagement: on.engagement.id, to }];
+    if (!on) {
+      dropped.push(`changed[${index}]: ${item.engagement} is not one of the shown engagements`);
+      return [];
+    }
+    const quotes = quotesOf(`changed[${index}]`, item.quotes);
+    if (!quotes.length) {
+      dropped.push(`changed[${index}]: no verbatim quote on the page proves ${item.engagement} was ${item.status}`);
+      return [];
+    }
+    if (item.status === "cancelled") return [{ engagement: on.engagement.id, status: "cancelled", quotes }];
+    if (item.status === "fulfilled" || item.status === "skipped") {
+      return [{ engagement: on.engagement.id, status: item.status, occurrenceAt: on.at, quotes }];
+    }
+    const to = item.to ? storyTime(item.to, state.dayOne) : null;
+    if (!to) {
+      dropped.push(`changed[${index}]: ${item.engagement} rescheduled requires a valid "to" time`);
+      return [];
+    }
+    return [{ engagement: on.engagement.id, status: "rescheduled", to, quotes }];
   });
   const tooLong = (where: string, line: string, limit: number, asked: string) => {
     if (wordCount(line) <= limit) return false;
@@ -286,6 +317,6 @@ export async function writeChronicle(models: Models, choices: ModelChoice[], ask
   const moments = recallFacts(ask.state, ask.state.scene?.met ?? []);
   const { system, prompt } = chroniclerPrompt(ask, moments);
   const items = passages(toRecord(ask)).map(item => item.label);
-  const shown = engagementsAhead(ask.state).map((_, index) => `E${index + 1}`);
+  const shown = engagementsForChronicle(ask.state).map((_, index) => `E${index + 1}`);
   return runAgent(models, choices, { agent: "chronicler", system, prompt, schema: chronicleFormat(ask.state, items, moments, shown), tools: toolsFor(ask, storyId), facts: { passages: passages(toRecord(ask)).map(item => ({ label: item.label, move: item.move, text: item.text })), scene: ask.state.scene?.number }, traceId, storyId }, answer => checkChronicle(ask, moments, answer), BUDGETS.chronicler, signal);
 }

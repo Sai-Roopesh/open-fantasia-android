@@ -1,5 +1,5 @@
 import type { DayChoices, Happening as DayHappening, Skip } from "../protocol/generated/link.js";
-import { formatStoryTime, laterTimes, minutesOf, parseStoryTime, sayDay, sayStoryTime, sayTime, type StoryTime } from "../time.js";
+import { formatStoryTime, fromMinutes, laterTimes, minutesOf, parseStoryTime, sayDay, sayStoryTime, sayTime, type StoryTime } from "../time.js";
 import { samePlace } from "./places.js";
 import type { Engagement, PlannedScene, State } from "./state.js";
 
@@ -8,6 +8,17 @@ const MAX_ON = 4;
 /** Something at an Engagement's place within this many minutes of its time is the same thing. */
 const SAME_TIME_MINUTES = 60;
 const WEEK = 7 * 24 * 60;
+const MAX_WEEKLY_SKIP = 52;
+
+/** Stable key for one Engagement occurrence in `state.occurrences`. */
+export function occurrenceKey(engagementId: string, at: string): string {
+  return `${engagementId}@${at}`;
+}
+
+/** Whether a specific Engagement occurrence has already been resolved on this Path. */
+export function isOccurrenceResolved(state: State, engagementId: string, at: string): boolean {
+  return Boolean(state.occurrences[occurrenceKey(engagementId, at)]);
+}
 
 const minutesOrNull = (at: string): number | null => {
   const time = parseStoryTime(at);
@@ -42,23 +53,64 @@ export function occurrencesBetween(engagement: Engagement, from: string, until: 
   return times;
 }
 
-/** His Engagements still on at [clock], each with its next time, soonest first. */
+/**
+ * His Engagements still on at [clock], each with its next unresolved time, soonest first (docs/adr/0026).
+ * An occurrence marked `"chosen"` is suppressed while it is the current slot; once completed/skipped/missed, a weekly
+ * series immediately advances to its next unresolved week.
+ */
 export function engagementsAhead(state: State, clock: string = state.clock): { engagement: Engagement; next: string }[] {
   return state.calendar
     .flatMap(engagement => {
-      const next = nextTime(engagement, clock);
-      return next && !state.kept.includes(`${engagement.id}@${next}`) ? [{ engagement, next }] : [];
+      let next = nextTime(engagement, clock);
+      for (let step = 0; next && step < MAX_WEEKLY_SKIP; step++) {
+        const res = state.occurrences[occurrenceKey(engagement.id, next)];
+        if (!res) return [{ engagement, next }];
+        if (res.status === "chosen" || engagement.every !== "week") return [];
+        const parsed = parseStoryTime(next);
+        if (!parsed) return [];
+        next = formatStoryTime({ day: parsed.day + 7, minuteOfDay: parsed.minuteOfDay });
+      }
+      return [];
     })
     .sort((left, right) => minutesAt(left.next) - minutesAt(right.next));
 }
 
 /**
- * The Engagements on between [from] and [until] that he was not at (openspec day-view: Missing something has
- * consequences): kept only by choosing them, or by a Scene at their place over their time.
+ * Engagements relevant to the Chronicler for the current Scene (docs/adr/0026): includes unresolved occurrences whose
+ * scheduled time fell during or just before the Scene (`min(scene.at, worldAt) - 60m`), upcoming occurrences, and any
+ * `"chosen"` occurrence for this Scene so played prose can confirm fulfillment, reschedule, or cancel it.
+ */
+export function engagementsForChronicle(state: State): { engagement: Engagement; at: string; duringScene: boolean }[] {
+  const sceneStart = minutesOrNull(state.scene?.at ?? state.clock);
+  const worldAt = minutesOrNull(state.worldAt);
+  const anchor = Math.min(sceneStart ?? Infinity, worldAt ?? Infinity);
+  const windowStart = fromMinutes(Math.max(0, (Number.isFinite(anchor) ? anchor : 0) - SAME_TIME_MINUTES));
+  const sceneEndMin = minutesAt(state.scene?.endedAt ?? state.clock);
+  const sceneNumber = state.scene?.number ?? 0;
+  return state.calendar
+    .flatMap(engagement => {
+      let at = nextTime(engagement, windowStart);
+      for (let step = 0; at && step < MAX_WEEKLY_SKIP; step++) {
+        const res = state.occurrences[occurrenceKey(engagement.id, at)];
+        const activeChoice = res?.status === "chosen" && (minutesAt(at) <= sceneEndMin + SAME_TIME_MINUTES || res.scene >= sceneNumber - 1);
+        if (!res || activeChoice) return [{ engagement, at, duringScene: minutesAt(at) <= sceneEndMin }];
+        if (engagement.every !== "week") return [];
+        const parsed = parseStoryTime(at);
+        if (!parsed) return [];
+        at = formatStoryTime({ day: parsed.day + 7, minuteOfDay: parsed.minuteOfDay });
+      }
+      return [];
+    })
+    .sort((left, right) => minutesAt(left.at) - minutesAt(right.at));
+}
+
+/**
+ * The Engagements on between [from] and [until] that are not yet resolved (docs/adr/0011, 0026): skipped when an
+ * explicit OccurrenceResolution exists on the Path, or when a played Scene span matched its place over its time.
  */
 export function missedBetween(state: State, from: string, until: string, scenes: { place: string; from: string; until: string }[] = []): { engagement: Engagement; at: string }[] {
   return state.calendar.flatMap(engagement => occurrencesBetween(engagement, from, until).flatMap(at => {
-    if (state.kept.includes(`${engagement.id}@${at}`)) return [];
+    if (isOccurrenceResolved(state, engagement.id, at)) return [];
     const there = scenes.some(scene => samePlace(scene.place, engagement.place) && minutesAt(scene.from) <= minutesAt(at) && minutesAt(at) <= minutesAt(scene.until));
     return there ? [] : [{ engagement, at }];
   }));
@@ -127,16 +179,20 @@ export function offersOn(state: State): Offer[] {
   const next = plannedAhead(state)[0];
   const nowMin = minutesOrNull(now);
   const others: Offer[] = [
-    ...(next ? [{ id: `p-${next.id}`, at: next.at, place: next.place, what: next.offer, who: next.who, expected: false, pick: true, scene: next.id, engagement: null, every: null }] : []),
+    ...(next ? [{ id: `p-${next.id}`, at: next.at, place: next.place, what: next.offer, who: next.who, expected: false, pick: true, scene: next.id, engagement: next.engagement, every: null }] : []),
     ...state.on.filter(item => { const at = minutesOrNull(item.at); return at !== null && nowMin !== null && at >= nowMin; }).map(item => ({ ...item, expected: false, pick: false, scene: null, engagement: null, every: null }))
   ];
   const kept: Offer[] = [];
   for (const offer of others) {
-    const at = engagements.findIndex(on => sameHappening(on, offer));
+    // Prefer durable Engagement ID match over place/keyword heuristics when the Director linked a planned Scene.
+    const byId = offer.engagement
+      ? engagements.findIndex(on => on.engagement === offer.engagement && Math.abs(minutesAt(on.at) - minutesAt(offer.at)) <= SAME_TIME_MINUTES)
+      : -1;
+    const at = byId >= 0 ? byId : engagements.findIndex(on => sameHappening(on, offer));
     const card = engagements[at];
     if (!card) {
       if (!offer.pick && kept.some(existing => sameHappening(existing, offer))) continue;
-      kept.push(offer);
+      kept.push(offer.engagement ? { ...offer, engagement: null } : offer);
       continue;
     }
     if (offer.pick) engagements[at] = { ...card, id: offer.id, pick: true, scene: offer.scene, what: offer.what, who: [...new Set([...card.who, ...offer.who])] };

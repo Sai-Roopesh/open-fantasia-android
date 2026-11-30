@@ -43,7 +43,7 @@ const scene = (changes: Record<string, unknown>) => ({ id: "S1", date: "1991-09-
 function worldWith(happened: Record<string, unknown>[], meanwhile: Record<string, unknown>[]): Script {
   return { from: (request: ModelRequest) => {
     const weave = JSON.parse((fakeWeaveAnswer(request) as { answer: string }).answer) as { happened: { move: string | null }[] };
-    const item = (changes: Record<string, unknown>) => ({ landmark: null, move: null, missed: null, ...changes });
+    const item = (changes: Record<string, unknown>) => ({ landmark: null, move: null, ...changes });
     const line = (changes: Record<string, unknown>) => ({ told_by: null, about: [], engagement: null, ...changes });
     return { answer: JSON.stringify({ ...weave, happened: [...weave.happened.filter(entry => !entry.move), ...happened.map(item)], meanwhile: meanwhile.map(line) }) };
   } };
@@ -145,7 +145,7 @@ describe("the pick and an Engagement are one card (play-check-fixes design decis
     expect(state().scene).toMatchObject({ number: 2, at: "Day 4 19:00", place: "The library" });
     const move = mac.tree.pathTo(head()).findLast(entry => entry.payload.kind === "move")!.payload as { choice?: Record<string, unknown> };
     expect(move.choice).toMatchObject({ scene: planned.id, engagement: engagement.id });
-    expect(state().kept).toEqual([`${engagement.id}@Day 4 19:00`]);
+    expect(state().occurrences[`${engagement.id}@Day 4 19:00`]).toMatchObject({ engagementId: engagement.id, at: "Day 4 19:00", status: "chosen", by: "choice" });
   });
 });
 

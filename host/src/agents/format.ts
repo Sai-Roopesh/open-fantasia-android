@@ -92,7 +92,10 @@ export function clampTime(value: string, from: string, until: string, dayOne: st
 
 export const wordCount = (value: string) => value.trim().split(/\s+/).filter(Boolean).length;
 
-/** How an agent writes a time in this Story: a date and time when it has a calendar. */
+/** How an agent writes a time in this Story: a 24-hour date and time when it has a calendar. */
 export function timeFormat(state: State, more = "") {
-  return { type: "string", description: `${state.dayOne ? "A date and time, \"YYYY-MM-DD HH:MM\"" : "A story time, \"Day N HH:MM\""}${more}` } as const;
+  return {
+    type: "string",
+    description: `${state.dayOne ? "A 24-hour date and time, \"YYYY-MM-DD HH:MM\" (e.g. \"2026-12-10 08:40\" for 8:40 am, \"2026-12-10 19:15\" for 7:15 pm)" : "A 24-hour story time, \"Day N HH:MM\" (e.g. \"Day 15 08:40\" for 8:40 am, \"Day 15 19:15\" for 7:15 pm)"}${more}`
+  } as const;
 }

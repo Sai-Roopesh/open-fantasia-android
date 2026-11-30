@@ -47,6 +47,7 @@ export function sceneView(mac: Mac, engine: SceneLive, storyId: string, traceId:
     focus: scene.focus,
     linger: scene.linger,
     reply_length: state.replyLength,
+    clock: { at: state.clock, at_label: sayClock(state, state.clock), day_one: state.dayOne },
     day_view: scene.closed && !opening ? dayView(state, engine.sceneEndOf(storyId), beside.reactions) : null,
     brief: beside.brief,
     earlier_scenes: all.flatMap(entry => entry.payload.kind === "scene_opened" && (opening || entry.id !== scene.openedBy)

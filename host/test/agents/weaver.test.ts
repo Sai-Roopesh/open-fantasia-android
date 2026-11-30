@@ -29,7 +29,7 @@ function ask(story: Ledger, changes: Partial<WeaveAsk> = {}): WeaveAsk {
 }
 
 const happening = (id: string, what: string, at: string, where: string, knownTo: string[], changes: Record<string, unknown> = {}) =>
-  ({ id, what, at, where, known_to: knownTo, landmark: null, move: null, missed: null, ...changes });
+  ({ id, what, at, where, known_to: knownTo, landmark: null, move: null, ...changes });
 
 function answer(changes: Record<string, unknown> = {}) {
   return {
@@ -295,9 +295,10 @@ describe("a span skipped as asked (openspec living-world: Off-screen time is res
       lives: [], threads: [], meanwhile: [], on: [],
       happened: [
         happening("H1", "Every evening that month, Draconia and Hermione sat with Roopesh at the library's end table.", "Day 20 20:00", "the library", ["Draconia Malfoy", "Hermione Granger", "Roopesh Gantasala"]),
-        happening("H2", "Draconia kept her Wednesday session, and Roopesh came to every one.", "Day 8 19:30", "The library", ["Draconia Malfoy", "Roopesh Gantasala"], { missed: "G1" }),
+        happening("H2", "Draconia kept her Wednesday session, and Roopesh came to every one.", "Day 8 19:30", "The library", ["Draconia Malfoy", "Roopesh Gantasala"]),
         happening("H3", "Madam Hooch tested the first-years on brooms; Roopesh watched from the stands.", "Day 8 10:00", "the Quidditch pitch", ["Draconia Malfoy", "Roopesh Gantasala"], { landmark: "Draconia's flying test" })
       ],
+      resolved: [{ item: "G1", outcome: "attended", happened: "H2", note: null }],
       truth: truth({
         people: [grown("Draconia Malfoy", "She waits for him at the end table, and has stopped pretending she comes for the books."), grown("Hermione Granger", "Fonder of him than she will admit.")],
         between: [
@@ -368,8 +369,8 @@ describe("what he missed (openspec day-view: Missing something has consequences)
   // WHEN the player skips to next week, and the World writes it going on without him on Saturday
   // THEN it went on on Sunday at 2:00 pm, in the library
   it("day-view › Missing something has consequences › What he missed keeps its time", () => {
-    const without = happening("H9", "Draconia waited at the back table; he did not come.", "Day 4 10:00", "the Slytherin common room", ["Draconia Malfoy"], { missed: "G1" });
-    const checked = checkWeave(skipped(), answer({ happened: [without], meanwhile: [], on: [] }));
+    const without = happening("H9", "Draconia waited at the back table; he did not come.", "Day 4 10:00", "the Slytherin common room", ["Draconia Malfoy"]);
+    const checked = checkWeave(skipped(), answer({ happened: [without], resolved: [{ item: "G1", outcome: "missed", happened: "H9", note: null }], meanwhile: [], on: [] }));
     expect(checked).toMatchObject({ ok: true, dropped: [] });
     expect(checked.ok && checked.value.happened[0]).toMatchObject({ at: "Day 5 14:00", where: "The library" });
   });
@@ -377,18 +378,18 @@ describe("what he missed (openspec day-view: Missing something has consequences)
   it("says the day of what was on in the Gap, and is sent back when what he was expected at is not written", () => {
     const gap = skipped();
     expect(weaverPrompt(gap).prompt).toContain("<on_in_the_span>\n- G1 Sunday 8 September 1991, 2:00 pm, The library: Draconia's library session. With Draconia Malfoy. He was expected.\n</on_in_the_span>");
-    expect(checkWeave(gap, answer({ meanwhile: [] }))).toEqual({ ok: false, problems: ["happened: G1, The library, was on in the span and he was expected; write it as his Move has it: with him there, or going on without him and the people there noticing (missed: \"G1\")"] });
+    expect(checkWeave(gap, answer({ meanwhile: [] }))).toEqual({ ok: false, problems: [expect.stringContaining("resolved: G1, The library, was on in the span and he was expected")] });
   });
 
   it("says what he missed while he was in the Scene, and is sent back when what he was expected at did not go on", () => {
     const story = ended();
     const missed = ask(story, { missed: [{ ...library, at: "Day 3 22:00" }] });
     expect(weaverPrompt(missed).prompt).toContain("<missed>\n- G1 Friday 6 September 1991, 10:00 pm, The library: Draconia's library session. With Draconia Malfoy. He was expected.\n</missed>");
-    expect(checkWeave(missed, answer({ meanwhile: [] }))).toEqual({ ok: false, problems: ["happened: G1, The library, went on without him and he was expected; write it, with the people there noticing he did not come (missed: \"G1\")"] });
+    expect(checkWeave(missed, answer({ meanwhile: [] }))).toEqual({ ok: false, problems: [expect.stringContaining("resolved: G1, The library, fell in the span and he was expected")] });
   });
 
   it("offers nothing on over a Gap", () => {
-    const checked = checkWeave(skipped(), answer({ happened: [happening("H9", "It went on.", "Day 5 14:00", "The library", ["Draconia Malfoy"], { missed: "G1" })], meanwhile: [] }));
+    const checked = checkWeave(skipped(), answer({ happened: [happening("H9", "It went on.", "Day 5 14:00", "The library", ["Draconia Malfoy"])], resolved: [{ item: "G1", outcome: "missed", happened: "H9", note: null }], meanwhile: [] }));
     expect(checked.ok && checked.value.on).toEqual([]);
   });
 });

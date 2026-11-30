@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import type { Models } from "../models/model-call.js";
 import { nothingBeside, type Beside } from "../story/beside.js";
-import type { Entry, WorldMoved } from "../story/entries.js";
+import type { Entry, ResolvedOccurrence, WorldMoved } from "../story/entries.js";
 import { tiers } from "../story/relevance.js";
 import type { Engagement, LeadMove, ModelChoice, State } from "../story/state.js";
 import { minutesOf, parseStoryTime } from "../time.js";
@@ -17,14 +17,18 @@ const PROMPT = readFileSync(new URL("./WEAVER.md", import.meta.url), "utf8");
 const MAX_MEANWHILE = 6;
 const MAX_ON = 3;
 
-/** Something on in the span that he was not at: it goes on without him (openspec day-view: Missing something). */
+/** Something on in the span that he was not at: it goes on without him (docs/adr/0011, 0026). */
 export interface Missed {
+  /** Durable Engagement id when from `state.calendar`; null/omitted for planned Scenes or `state.on`. */
+  engagementId?: string | null;
   at: string;
   place: string;
   what: string;
   who: string[];
   expected: boolean;
 }
+
+export type SpanItem = Missed;
 
 export interface WeaveAsk {
   state: State;
@@ -40,10 +44,18 @@ export interface WeaveAsk {
 
 export type WeaveRecord = Omit<WorldMoved, "kind" | "scene" | "gap" | "from" | "until" | "callId" | "model" | "dropped">;
 
+interface RawResolved {
+  item: string;
+  outcome: "missed" | "attended" | "already_played";
+  happened: string | null;
+  note: string | null;
+}
+
 interface Raw {
   lives: { who: string; where: string; doing: string; after: string }[];
   threads: { name: string; now: string }[];
-  happened: { id: string; what: string; at: string; where: string; known_to: string[]; landmark: string | null; move: string | null; missed: string | null }[];
+  happened: { id: string; what: string; at: string; where: string; known_to: string[]; landmark: string | null; move: string | null }[];
+  resolved?: RawResolved[];
   meanwhile: { text: string; how: "seen" | "told" | "rumour"; happened: string; told_by: string | null; about: string[]; engagement: { what: string; at: string; place: string; who: string[]; expected: boolean; every: "week" | null } | null }[];
   on: { at: string; place: string; what: string; who: string[] }[];
   /** Kept by a model that keeps to the format; a move without it changes nothing in the truth. */
@@ -64,15 +76,20 @@ export function weaverFormat(state: State, ask: WeaveAsk) {
   return {
     type: "object",
     additionalProperties: false,
-    required: ["lives", "threads", "happened", "meanwhile", "on", "truth"],
+    required: ["lives", "threads", "happened", "resolved", "meanwhile", "on", "truth"],
     properties: {
       // Everyone who has a Life, a Group as one: its members are lived as the Group (openspec living-world).
       lives: { type: "array", items: { type: "object", additionalProperties: false, required: ["who", "where", "doing", "after"], properties: { who: oneOf([...close, ...movers, ...others]), where: text, doing: text, after: text } } },
       threads: { type: "array", items: { type: "object", additionalProperties: false, required: ["name", "now"], properties: { name: text, now: text } } },
-      happened: { type: "array", items: { type: "object", additionalProperties: false, required: ["id", "what", "at", "where", "known_to", "landmark", "move", "missed"], properties: {
+      happened: { type: "array", items: { type: "object", additionalProperties: false, required: ["id", "what", "at", "where", "known_to", "landmark", "move"], properties: {
         id: text, what: text, at: timeFormat(state, ", in the span"), where: text, known_to: { type: "array", items: peopleEnum(state, true) },
-        landmark: { anyOf: [oneOf(state.landmarks.map(landmark => landmark.name)), { type: "null" }] }, move: { anyOf: [oneOf(state.leads), { type: "null" }] },
-        missed: { anyOf: [oneOf(ask.missed.map((_, index) => `G${index + 1}`)), { type: "null" }] }
+        landmark: { anyOf: [oneOf(state.landmarks.map(landmark => landmark.name)), { type: "null" }] }, move: { anyOf: [oneOf(state.leads), { type: "null" }] }
+      } } },
+      resolved: { type: "array", items: { type: "object", additionalProperties: false, required: ["item", "outcome", "happened", "note"], properties: {
+        item: oneOf(ask.missed.map((_, index) => `G${index + 1}`)),
+        outcome: { type: "string", enum: ["missed", "attended", "already_played"] },
+        happened: nullable(text),
+        note: nullable(text)
       } } },
       meanwhile: { type: "array", items: { type: "object", additionalProperties: false, required: ["text", "how", "happened", "told_by", "about", "engagement"], properties: {
         text, how: { type: "string", enum: ["seen", "told", "rumour"] }, happened: text, told_by: { anyOf: [people, { type: "null" }] }, about: { type: "array", items: people },
@@ -135,12 +152,12 @@ function livesOf(state: State, lives: { who: string; where: string; doing: strin
   return [...kept.values()];
 }
 
-/** Checks the World's move: times are kept in the span, names to the Story; only a missing Landmark or answer is sent back. */
+/** Checks the World's move: times are kept in the span, names to the Story; only a missing Landmark or expected item is sent back. */
 export function checkWeave(ask: WeaveAsk, answer: unknown): Checked<WeaveRecord> {
   const { state } = ask;
   const asked = weaverFormat(state, ask);
-  // A move that says nothing of the truth is still a move: it changes nothing in the truth (docs/adr/0012).
-  const format = matches<Raw>({ ...asked, required: asked.required.filter(key => key !== "truth") }, answer);
+  // A move that omits truth or resolved when empty is still a move (docs/adr/0012).
+  const format = matches<Raw>({ ...asked, required: asked.required.filter(key => key !== "truth" && key !== "resolved") }, answer);
   if (!format.ok) return format;
   const raw = format.value;
   const dropped: string[] = [];
@@ -151,26 +168,75 @@ export function checkWeave(ask: WeaveAsk, answer: unknown): Checked<WeaveRecord>
   const landmarkOf = (name: string | null) => (name ? state.landmarks.find(landmark => landmark.name.toLocaleLowerCase() === name.trim().toLocaleLowerCase())?.name ?? null : null);
   const due = new Set(movesDue(state).map(move => move.who));
   const moveOf = (name: string | null) => (name ? named([name]).find(who => due.has(who)) ?? null : null);
+
+  // Map valid resolved entries by G# index and by raw happening id so anchored happenings keep exact scheduled time/place.
+  const resolvedByIndex = new Map<number, RawResolved>();
+  const anchoredByHappening = new Map<string, Missed>();
+  const rawHappeningIds = new Set(raw.happened.map(item => item.id.trim()));
+  for (const [index, entry] of (raw.resolved ?? []).entries()) {
+    const label = entry.item.trim().toUpperCase();
+    const match = /^G(\d+)$/.exec(label);
+    const itemIndex = match ? Number(match[1]) - 1 : -1;
+    const spanItem = itemIndex >= 0 ? ask.missed[itemIndex] : undefined;
+    if (!spanItem) {
+      dropped.push(`resolved[${index}]: "${entry.item}" is not one of the span items`);
+      continue;
+    }
+    if (!ask.gap && entry.outcome === "attended") {
+      problems.push(`resolved: ${label}, ${spanItem.place}, cannot use outcome "attended" in an off-screen span; use "already_played" if it happened on-screen, or "missed" if he did not come`);
+      continue;
+    }
+    if (entry.outcome === "already_played") {
+      if (!entry.note?.trim()) {
+        problems.push(`resolved: ${label} (already_played) requires a brief note naming where it was played`);
+        continue;
+      }
+      resolvedByIndex.set(itemIndex, entry);
+      continue;
+    }
+    const ref = entry.happened?.trim() ?? "";
+    if (!ref || !rawHappeningIds.has(ref)) {
+      problems.push(`resolved: ${label} (${entry.outcome}) must reference an id from happened`);
+      continue;
+    }
+    resolvedByIndex.set(itemIndex, entry);
+    anchoredByHappening.set(ref, spanItem);
+  }
+
   const ids = new Map<string, string>();
   const happened = raw.happened.flatMap((item, index) => {
-    const missed = item.missed ? ask.missed[Number(item.missed.slice(1)) - 1] : undefined;
-    const at = missed?.at ?? clampTime(item.at, ask.from, ask.until, state.dayOne);
+    const anchored = anchoredByHappening.get(item.id.trim());
+    const at = anchored?.at ?? clampTime(item.at, ask.from, ask.until, state.dayOne);
     if (!at) return (dropped.push(`happened[${index}]: "${item.at}" is not a story time`), []);
     const id = `h${randomUUID().slice(0, 8)}`;
     ids.set(item.id.trim(), id);
-    return [{ id, what: item.what.trim(), at, where: missed?.place ?? item.where.trim(), knownTo: named(item.known_to, true), landmark: landmarkOf(item.landmark), move: moveOf(item.move) }];
+    return [{ id, what: item.what.trim(), at, where: anchored?.place ?? item.where.trim(), knownTo: named(item.known_to, true), landmark: landmarkOf(item.landmark), move: moveOf(item.move) }];
   });
   for (const landmark of landmarksIn(ask)) {
     if (!happened.some(item => item.landmark === landmark.name)) problems.push(`happened: ${landmark.name} falls in the span (${say(state, landmark.at)}) and has not happened; write it, with landmark set to its name`);
   }
-  ask.missed.forEach((missed, index) => {
-    if (missed.expected && !raw.happened.some(item => item.missed === `G${index + 1}`)) {
+  ask.missed.forEach((spanItem, index) => {
+    if (spanItem.expected && !resolvedByIndex.has(index)) {
       problems.push(ask.gap
-        ? `happened: G${index + 1}, ${missed.place}, was on in the span and he was expected; write it as his Move has it: with him there, or going on without him and the people there noticing (missed: "G${index + 1}")`
-        : `happened: G${index + 1}, ${missed.place}, went on without him and he was expected; write it, with the people there noticing he did not come (missed: "G${index + 1}")`);
+        ? `resolved: G${index + 1}, ${spanItem.place}, was on in the span and he was expected; account for it in resolved with outcome "attended" (with a happening if his Move puts him there), "missed" (with a happening showing people noticing), or "already_played" (with a note if it was already played on-screen)`
+        : `resolved: G${index + 1}, ${spanItem.place}, fell in the span and he was expected; account for it in resolved with outcome "missed" (with a happening showing people noticing he did not come) or "already_played" (with a note if it already took place in the played Scene)`);
     }
   });
   if (problems.length) return { ok: false, problems };
+
+  const resolved: ResolvedOccurrence[] = [];
+  for (const [itemIndex, entry] of resolvedByIndex.entries()) {
+    const spanItem = ask.missed[itemIndex];
+    if (!spanItem?.engagementId) continue;
+    const happenedId = entry.happened ? ids.get(entry.happened.trim()) ?? null : null;
+    resolved.push({
+      engagementId: spanItem.engagementId,
+      at: spanItem.at,
+      outcome: entry.outcome,
+      happenedId,
+      ...(entry.note?.trim() ? { note: entry.note.trim() } : {})
+    });
+  }
 
   const meanwhile = raw.meanwhile.slice(0, MAX_MEANWHILE).flatMap((line, index) => {
     const fact = ids.get(line.happened.trim());
@@ -198,6 +264,7 @@ export function checkWeave(ask: WeaveAsk, answer: unknown): Checked<WeaveRecord>
       lives: livesOf(state, raw.lives.flatMap(life => named([life.who]).map(who => ({ who, where: life.where.trim(), doing: life.doing.trim(), after: life.after.trim() })))),
       threads: raw.threads.map(thread => ({ name: thread.name.trim(), now: thread.now.trim() })),
       happened, meanwhile, on,
+      ...(resolved.length ? { resolved } : {}),
       truth: checkTruth(state, raw.truth, { scene: state.scene?.number ?? 0, quotes: null, dropped })
     }
   };

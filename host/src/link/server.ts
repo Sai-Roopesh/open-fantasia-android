@@ -281,7 +281,7 @@ export function buildLink(options: LinkOptions): FastifyInstance {
 
   app.post<{ Params: { id: string } }>("/stories/:id/end-scene", async request => {
     if (!validEndScene(request.body)) throw new LinkError("invalid", "End scene needs the entry the phone last saw.");
-    return engine.endScene(request.params.id, request.body.after, request.traceId);
+    return engine.endScene(request.params.id, request.body.after, request.traceId, request.body.ended_at);
   });
 
   app.post<{ Params: { id: string } }>("/stories/:id/focus", async request => {

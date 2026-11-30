@@ -10,7 +10,7 @@ import { hogwartsWorldStoryFile } from "../support/story-files.js";
 /** The Weaver's answer, in its format, with nothing moved but what [answer] says. */
 const weave = (answer: Record<string, unknown>): Script => ({ answer: JSON.stringify({ lives: [], threads: [], happened: [], meanwhile: [], on: [], ...answer }) });
 /** Something that happened, in the Weaver's format. */
-const happened = (item: { id: string; what: string; at: string; where: string; known_to: string[] }) => ({ landmark: null, move: null, missed: null, ...item });
+const happened = (item: { id: string; what: string; at: string; where: string; known_to: string[] }) => ({ landmark: null, move: null, ...item });
 /** The Writer's ordinary answer, with its Reply beginning [minutes] after now: the code makes the clock from it. */
 const writerIn = (minutes: number): Script => ({ from: request => ({ answer: JSON.stringify({ ...JSON.parse((fakeWriterAnswer(request) as { answer: string }).answer) as object, minutes }) }) });
 
