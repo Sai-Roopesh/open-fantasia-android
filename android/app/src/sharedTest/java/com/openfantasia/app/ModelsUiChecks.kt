@@ -212,6 +212,24 @@ open class ModelsUiChecks : WorldUiChecks() {
         compose.onNodeWithText("Opus 5.5 · low").assertIsDisplayed()
     }
 
+    fun togglingTheRephraser() {
+        link.modelsView = FakeFantasiaLink.modelsFixture().let { view ->
+            view.copy(
+                rephraseEveryReply = true,
+                jobs = view.jobs.map { job -> if (job.job == ModelJob.Writer) job.copy(title = "Rephraser", does = "Rewrites each Reply into natural speech") else job }
+            )
+        }
+        openModels()
+        compose.onNodeWithTag("models").performScrollToNode(hasText("Rephraser"))
+        compose.onNodeWithText("Rephraser").performClick()
+        compose.onNodeWithTag("models").performScrollToNode(hasTestTag("rephraser-toggle"))
+        compose.onNodeWithTag("rephraser-toggle").assertIsDisplayed()
+        compose.onNode(isToggleable() and hasAnyAncestor(hasTestTag("rephraser-toggle"))).assertIsOn().performClick()
+        compose.runOnIdle { assertEquals(listOf(false), link.rephraserToggles) }
+        compose.onNode(isToggleable() and hasAnyAncestor(hasTestTag("rephraser-toggle"))).assertIsOff().performClick()
+        compose.runOnIdle { assertEquals(listOf(false, true), link.rephraserToggles) }
+    }
+
     /** The chip for [name] among a job's second models. */
     private fun backup(name: String) = compose.onNode(hasText(name) and hasAnyAncestor(hasTestTag("backup-picker")))
 }

@@ -63,4 +63,18 @@ class StoryEventsTest {
         assertEquals("She looks up and smiles.", committed.exchanges.last().reply?.text)
         assertEquals(TurnStateKind.Idle, committed.turn.kind)
     }
+
+    @Test fun `reconnect reply_started clears synthetic streaming passage so catch-up reply_delta does not duplicate prose`() {
+        val projection = SceneProjection(sceneFixture())
+        projection.apply(StoryEventEnvelope("2", StoryEvent(kind = StoryEventKind.Move, passage = Passage(entryID = "m2", text = "I speak."), seq = 2)))
+        projection.apply(StoryEventEnvelope("2.0", StoryEvent(kind = StoryEventKind.ReplyStarted, seq = 2, turnStep = TurnStep.Writing, traceID = "t2")))
+        projection.apply(StoryEventEnvelope("2.delta.1", StoryEvent(kind = StoryEventKind.ReplyDelta, seq = 2, delta = "She looks up")))
+        assertEquals("She looks up", projection.view.exchanges.last().reply?.text)
+
+        // Simulate SSE reconnect mid-turn: server replays ReplyStarted + full accumulated ReplyDelta.
+        val afterReconnectStart = projection.apply(StoryEventEnvelope("2.0", StoryEvent(kind = StoryEventKind.ReplyStarted, seq = 2, turnStep = TurnStep.Writing, traceID = "t2")))
+        assertNull("Synthetic streaming passage must be cleared on reconnect ReplyStarted", afterReconnectStart.exchanges.last().reply)
+        val afterCatchup = projection.apply(StoryEventEnvelope("2.delta.1", StoryEvent(kind = StoryEventKind.ReplyDelta, seq = 2, delta = "She looks up and smiles.")))
+        assertEquals("She looks up and smiles.", afterCatchup.exchanges.last().reply?.text)
+    }
 }

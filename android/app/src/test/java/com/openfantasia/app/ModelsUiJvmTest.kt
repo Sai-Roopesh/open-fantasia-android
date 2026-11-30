@@ -33,4 +33,6 @@ class ModelsUiJvmTest : ModelsUiChecks() {
 
     @Scenario("outside-the-scene › One Models screen › The defaults")
     @Test fun defaults() = theDefaults()
+
+    @Test fun rephraserToggle() = togglingTheRephraser()
 }

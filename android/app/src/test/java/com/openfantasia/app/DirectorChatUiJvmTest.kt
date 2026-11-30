@@ -68,4 +68,49 @@ class DirectorChatUiJvmTest {
             )
         }
     }
+
+    @Test fun staleSessionDisablesApplyAndDiscardPromptsBeforeClearingNonEmptyChat() {
+        var discards = 0
+        val view = DirectorChatView(
+            storyID = "story",
+            pathID = "path",
+            headEntryID = "head",
+            sceneOpen = true,
+            sessionID = "dc-stale",
+            stale = true,
+            messages = listOf(
+                DirectorChatMessage(seq = 1, role = "user", text = "Slow down this beat.", createdAt = "2026-11-30T12:00:00Z"),
+                DirectorChatMessage(seq = 2, role = "assistant", text = "Got it — I'll let it breathe.", createdAt = "2026-11-30T12:00:10Z")
+            ),
+            proposal = null,
+            traceID = "trace"
+        )
+        compose.setContent {
+            FantasiaTheme {
+                DirectorChatScreen(
+                    view = view,
+                    draft = "",
+                    busy = false,
+                    canCommit = true,
+                    back = {},
+                    writeDraft = {},
+                    send = {},
+                    propose = {},
+                    commit = { _, _, _, _ -> },
+                    discard = { discards++ }
+                )
+            }
+        }
+        compose.onNodeWithText("The Story moved on since this chat began.").assertIsDisplayed()
+        compose.onNodeWithTag("director-apply-btn").assertIsNotEnabled()
+        compose.onNodeWithText("Discard").performClick()
+        compose.onNodeWithTag("director-discard-sheet").assertIsDisplayed()
+        compose.runOnIdle { assertEquals(0, discards) }
+        compose.onNodeWithText("Keep chat").performClick()
+        compose.onNodeWithTag("director-discard-sheet").assertDoesNotExist()
+        compose.runOnIdle { assertEquals(0, discards) }
+        compose.onNodeWithText("Discard").performClick()
+        compose.onNodeWithTag("confirm-director-discard").performClick()
+        compose.runOnIdle { assertEquals(1, discards) }
+    }
 }
