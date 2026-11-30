@@ -753,8 +753,12 @@ export class Engine {
     const from = this.redoneFrom(reply, move);
     const now = this.mac.states.at(head.id).scene;
     const before = this.mac.states.at(from.id).scene;
+    const pathEntries = this.mac.tree.pathTo(head.id);
+    const fromIndex = pathEntries.findIndex(item => item.id === from.id);
+    const keptEdits = fromIndex >= 0 ? pathEntries.slice(fromIndex + 1).filter(item => EDIT_KINDS.has(item.payload.kind)) : [];
     const redo = this.mac.db.transaction(() => {
       let parent = from;
+      for (const edit of keptEdits) parent = this.mac.tree.append(storyId, parent.id, edit.payload);
       if (now && now.focus !== before?.focus) parent = this.mac.tree.append(storyId, parent.id, { kind: "focus_set", on: now.focus });
       if (now && now.linger !== before?.linger) parent = this.mac.tree.append(storyId, parent.id, { kind: "linger_set", on: now.linger });
       const written = this.mac.tree.append(storyId, parent.id, { kind: "redo", direction: text, remember, ...(model ? { model } : {}), ...(reply.payload.kind === "reply" ? { rejected: { id: reply.id, text: reply.payload.text } } : {}) });
@@ -787,7 +791,9 @@ export class Engine {
    */
   private latestReply(head: Entry): Entry | null {
     let entry: Entry | null = head;
-    while (entry && (entry.payload.kind === "focus_set" || entry.payload.kind === "linger_set") && entry.parentId) entry = this.mac.tree.entry(entry.parentId);
+    while (entry && (entry.payload.kind === "focus_set" || entry.payload.kind === "linger_set" || EDIT_KINDS.has(entry.payload.kind)) && entry.parentId) {
+      entry = this.mac.tree.entry(entry.parentId);
+    }
     return entry?.payload.kind === "reply" ? entry : null;
   }
 

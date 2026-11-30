@@ -1,6 +1,6 @@
 import { LinkError } from "../errors.js";
 import type { Mac } from "../mac.js";
-import type { Entry, Payload } from "../story/entries.js";
+import { EDIT_KINDS, type Entry, type Payload } from "../story/entries.js";
 import type { StoryPath } from "../store/tree.js";
 
 /**
@@ -69,9 +69,19 @@ export function editInPlace(mac: Mac, path: StoryPath, entry: Entry, words: stri
       renamed.set(original.id, written.id);
       return written;
     };
+    if (entry.payload.kind === "move") {
+      // Preserve any Story edits or Writers' Room briefs committed after the old Move by placing them right before the
+      // edited Move, so they survive the rewrite (and any later Discard) while the old Reply/draft leaves the Path.
+      let parentId = entry.parentId;
+      for (const original of tail) {
+        if (EDIT_KINDS.has(original.payload.kind)) parentId = copy(original, parentId, original.payload).id;
+      }
+      const head = copy(entry, parentId, reading(entry, words));
+      if (!mac.tree.moveHead(path.id, path.headEntryId, head.id)) throw new LinkError("stale_head", "The Story has moved on since you last looked. Nothing was changed.");
+      return head;
+    }
     let head = copy(entry, entry.parentId, reading(entry, words));
-    // An edited latest Move is answered again: what followed the old words is left off the Path, as a redone Reply is.
-    if (entry.payload.kind !== "move") for (const original of tail) head = copy(original, head.id, original.payload);
+    for (const original of tail) head = copy(original, head.id, original.payload);
     if (!mac.tree.moveHead(path.id, path.headEntryId, head.id)) throw new LinkError("stale_head", "The Story has moved on since you last looked. Nothing was changed.");
     return head;
   })();

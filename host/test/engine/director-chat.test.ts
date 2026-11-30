@@ -349,4 +349,48 @@ describe("Writers' Room — Talk to the Director (ADR 0027)", () => {
     expect(played.state().pendingBriefs).toHaveLength(1);
     expect(played.state().pendingBriefs[0]!.summary).toBe("Shift focus to the library.");
   });
+
+  it("preserves a committed Writers' Room brief across Edit & Resend of a failed Move and across Redo of a Reply", async () => {
+    const story = hogwartsWorldStoryFile({ title: "After curfew", place: "The Gryffindor common room", at: "Day 3 22:40", who: ["Hermione Granger"] });
+    const played = playable(story);
+    await played.play("I say goodnight and head up.");
+    played.engine.endScene(played.storyId, played.head(), "t-end-1");
+    await played.engine.ended(played.storyId);
+
+    // Failed Day View Move -> commit Writers' Room brief -> Edit & Resend -> brief must survive!
+    played.models.weaver.then({ fail: "gap boom 1" }, { fail: "gap boom 2" });
+    played.engine.choose(played.storyId, { after: played.head(), kind: "story", gap: null }, "t-choose-fail");
+    await played.engine.settled(played.storyId);
+    const failedMoveId = played.head();
+
+    const chatted = await played.engine.sendDirectorMessage(played.storyId, "Keep the contrast sharp.", false, "t-dc-edit");
+    const committed = await played.engine.commitDirectorChat(played.storyId, {
+      session_id: chatted.session_id!,
+      after: chatted.head_entry_id,
+      summary: "Keep the contrast sharp.",
+      keep_in_mind: ["Don't soften the history."],
+      this_scene: null,
+      scope: "future"
+    }, "t-commit-before-edit");
+
+    played.engine.edit(played.storyId, failedMoveId, "I head out the next evening instead.", committed.head_entry_id, "t-edit-move");
+    await played.engine.settled(played.storyId);
+    expect(played.state().pendingBriefs).toHaveLength(1);
+    expect(played.state().pendingBriefs[0]!.summary).toBe("Keep the contrast sharp.");
+
+    // Commit another brief after a Reply, then Redo that Reply -> brief must survive Redo too!
+    const chatted2 = await played.engine.sendDirectorMessage(played.storyId, "Hold the pause longer.", false, "t-dc-redo");
+    const committed2 = await played.engine.commitDirectorChat(played.storyId, {
+      session_id: chatted2.session_id!,
+      after: chatted2.head_entry_id,
+      summary: "Hold the pause longer.",
+      keep_in_mind: [],
+      this_scene: "Let her hesitate before answering.",
+      scope: "this_scene_and_future"
+    }, "t-commit-before-redo");
+
+    played.engine.redo(played.storyId, committed2.head_entry_id, "slower pacing", false, "t-redo-after-brief");
+    await played.engine.settled(played.storyId);
+    expect(played.state().pendingBriefs.map(b => b.summary)).toContain("Hold the pause longer.");
+  });
 });
