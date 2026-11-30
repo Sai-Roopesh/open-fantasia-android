@@ -9,6 +9,7 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -170,7 +171,8 @@ class PersonActions(
     var creating by remember { mutableStateOf(false) }
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), shape = FantasiaShapes.sheet,
         containerColor = FantasiaSurface, contentColor = FantasiaText, scrimColor = FantasiaScrim, dragHandle = null, sheetGesturesEnabled = false) {
-        Column(Modifier.fillMaxWidth().testTag("group-picker").padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Column(Modifier.fillMaxWidth().testTag("group-picker").verticalScroll(rememberScrollState()).imePadding()
+            .padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             if (creating) {
                 var name by rememberSaveable { mutableStateOf("") }
                 var description by rememberSaveable { mutableStateOf("") }
@@ -227,7 +229,7 @@ class PersonActions(
                     Text("Add a person", style = FantasiaType.plain.copy(fontWeight = FontWeight.SemiBold), color = if (enabled) FantasiaLabel else FantasiaDisabled)
                 }
             }
-            items(people.people, key = { it.name }) { person ->
+            itemsIndexed(people.people, key = { index, person -> "${person.name}-$index" }) { _, person ->
                 Row(Modifier.fillMaxWidth().clickable(role = Role.Button) { open(person.name) }.padding(horizontal = 20.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                     PortraitImage(person.name, person.portraitURL?.let(portrait), Modifier.size(44.dp), letters = FantasiaType.portraitLetter.copy(fontSize = 16.sp))

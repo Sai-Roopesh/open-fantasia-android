@@ -176,7 +176,7 @@ private val PathBadgeGround = Color(0xFF2B2342)
                     .background(FantasiaBackground, FantasiaShapes.field).border(1.dp, FantasiaStrongLine, FantasiaShapes.field)
                     .padding(horizontal = 14.dp, vertical = 12.dp))
             Text("Left empty, it is called by its newest Scene.", style = FantasiaType.caption, color = FantasiaCaption)
-            SheetButtons("Save", Modifier.testTag("confirm-rename"), back = { renaming = null }) { renaming = null; rename(card.id, name.trim()) }
+            SheetButtons("Save", Modifier.testTag("confirm-rename"), enabled = enabled, back = { renaming = null }) { renaming = null; rename(card.id, name.trim()) }
         }
     }
     deleting?.let { card ->
@@ -274,7 +274,7 @@ private fun originBadge(card: PathCard): Pair<String, Color> = when (card.origin
                     contentPadding = PaddingValues(horizontal = 14.dp)
                 ) { Text("Open", style = FantasiaType.meta, color = Color.White) }
             }
-            PathButton("Rename", true) { rename(card) }
+            PathButton("Rename", enabled) { rename(card) }
             if (card.canDelete) PathButton("Delete", enabled) { delete(card) }
         }
     }

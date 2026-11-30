@@ -1,7 +1,10 @@
 package com.openfantasia.app
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -42,8 +45,25 @@ import kotlinx.coroutines.launch
         Surface(Modifier.fillMaxSize(), color = FantasiaBackground) {
             Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
                 state.problem?.let { problem ->
-                    Text(problem.reason, color = FailureAmber)
-                    problem.traceID?.let { Text("Trace id: $it", color = FailureAmber) }
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                            .background(FantasiaFailureSurface, RoundedCornerShape(10.dp))
+                            .border(1.dp, FailureAmber, RoundedCornerShape(10.dp))
+                            .padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(problem.reason, style = FantasiaType.caption, color = FailureAmber)
+                            problem.traceID?.let { Text("Trace id: $it", style = FantasiaType.small, color = FailureAmber) }
+                        }
+                        if (!problem.needsUpdate) {
+                            TextButton(onClick = model::dismissProblem, contentPadding = PaddingValues(horizontal = 8.dp)) {
+                                Text("Dismiss", style = FantasiaType.meta, color = FailureAmber)
+                            }
+                        }
+                    }
                 }
                 if (!state.paired) PairScreen(loading = state.loading, scan = { model.pair(scanner) }, modifier = Modifier.weight(1f))
                 else if (state.scene != null) {
@@ -54,7 +74,11 @@ import kotlinx.coroutines.launch
                         PastSceneScreen(state.readingScene!!, state.pastScene, scene.playerCharacter,
                             scene.scene.number, model::closePastScene, Modifier.weight(1f), pathsEnabled = state.canChangePath,
                             rewind = model::rewind, tryAnotherWay = model::tryAnotherWay, edit = model::edit)
-                        if (state.pastSceneLoading) CircularProgressIndicator()
+                        if (state.pastSceneLoading) {
+                            Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
+                                CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
+                            }
+                        }
                     } else if (state.showingWorld) {
                         val editing = state.editing
                         val page = state.personPage
@@ -146,7 +170,8 @@ import kotlinx.coroutines.launch
                 }
                 else if (state.showingModels) {
                     ModelsScreen(state.models, enabled = state.reachable, back = model::closeModels, setJob = model::setJobModel, setBackup = model::setJobBackup,
-                        setActor = { storyID, choice -> model.setActor(storyID, choice) }, setEditorEnabled = model::setEditorEnabled, modifier = Modifier.weight(1f))
+                        setActor = { storyID, choice -> model.setActor(storyID, choice) }, setEditorEnabled = model::setEditorEnabled,
+                        setRephraserEnabled = model::setRephraserEnabled, modifier = Modifier.weight(1f))
                 }
                 else {
                     HomeScreen(state, model::openStory, Modifier.weight(1f), openModels = model::openModels)
@@ -156,7 +181,11 @@ import kotlinx.coroutines.launch
                     StoryEditor(editing, state.story, if (editing.target is StoryEdit.Taste) state.canChangeBeside else state.canChangePath,
                         storyActions, dismiss = model::closeStoryEditor)
                 }
-                if (state.loading) CircularProgressIndicator()
+                if (state.loading) {
+                    Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
+                    }
+                }
             }
         }
     }

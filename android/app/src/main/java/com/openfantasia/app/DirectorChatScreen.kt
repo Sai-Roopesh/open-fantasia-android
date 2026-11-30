@@ -49,10 +49,13 @@ private val WritersRoomLine = Color(0xFF24202A)
     val listState = rememberLazyListState()
     val messages = view?.messages.orEmpty()
     val hasDirectorReply = messages.any { it.role == "assistant" }
+    val stale = view?.stale == true
     var editingProposal by remember(view?.proposal) { mutableStateOf(view?.proposal != null) }
+    var confirmingDiscard by remember(view?.sessionID) { mutableStateOf(false) }
 
-    LaunchedEffect(messages.size) {
-        if (messages.isNotEmpty()) listState.animateScrollToItem(messages.lastIndex)
+    LaunchedEffect(messages.size, messages.lastOrNull()?.text, busy) {
+        val target = if (busy) messages.size else messages.lastIndex
+        if (target >= 0) listState.animateScrollToItem(target)
     }
 
     Column(modifier.background(FantasiaBackstage)) {
@@ -77,7 +80,11 @@ private val WritersRoomLine = Color(0xFF24202A)
             }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (view?.sessionID != null) {
-                    TextButton(onClick = discard, enabled = !busy, contentPadding = PaddingValues(horizontal = 10.dp)) {
+                    TextButton(
+                        onClick = { if (messages.isNotEmpty()) confirmingDiscard = true else discard() },
+                        enabled = !busy,
+                        contentPadding = PaddingValues(horizontal = 10.dp)
+                    ) {
                         Text("Discard", style = FantasiaType.meta, color = if (!busy) FantasiaSecondary else FantasiaDisabled)
                     }
                 }
@@ -85,7 +92,7 @@ private val WritersRoomLine = Color(0xFF24202A)
                     onClick = {
                         if (view?.proposal != null) editingProposal = true else propose()
                     },
-                    enabled = !busy && canCommit && hasDirectorReply,
+                    enabled = !busy && canCommit && hasDirectorReply && !stale,
                     modifier = Modifier.height(36.dp).testTag("director-apply-btn"),
                     shape = FantasiaShapes.round,
                     contentPadding = PaddingValues(horizontal = 14.dp)
@@ -195,13 +202,33 @@ private val WritersRoomLine = Color(0xFF24202A)
             proposal = proposal,
             sceneOpen = view.sceneOpen,
             busy = busy,
-            canCommit = canCommit,
+            canCommit = canCommit && !stale,
             problem = problem,
             dismiss = { if (!busy) { dismissProblem(); editingProposal = false } },
             confirm = { summary, keepInMind, thisScene, scope ->
                 commit(summary, keepInMind, thisScene, scope)
             }
         )
+    }
+    if (confirmingDiscard) {
+        DaySheet("director-discard-sheet", dismiss = { confirmingDiscard = false }) {
+            Text("Discard this Writers' Room chat?", style = FantasiaType.sheetTitle, color = FantasiaText)
+            Text("The Story Path has not changed. This clears the current discussion so you can start fresh.", style = FantasiaType.caption, color = FantasiaSecondary)
+            Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End)) {
+                TextButton(onClick = { confirmingDiscard = false }, modifier = Modifier.height(48.dp), shape = FantasiaShapes.round) {
+                    Text("Keep chat", style = FantasiaType.plain, color = FantasiaSecondary)
+                }
+                Button(
+                    onClick = { confirmingDiscard = false; discard() },
+                    enabled = !busy,
+                    modifier = Modifier.height(48.dp).testTag("confirm-director-discard"),
+                    shape = FantasiaShapes.round,
+                    contentPadding = PaddingValues(horizontal = 24.dp)
+                ) {
+                    Text("Discard", style = FantasiaType.button)
+                }
+            }
+        }
     }
 }
 

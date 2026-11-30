@@ -319,6 +319,48 @@ describe("one writing generation with shared Directions", () => {
     expect(afterLeak.conversation!.map(turn => turn.text).join("\n")).not.toContain("<scene_state>");
   });
 
+  it("infers opening Scene cast from prose when choice.who and entered are omitted, rejects invalid scene_state times, and flushes trailing streamed prose", async () => {
+    const s = playable(undefined, {
+      actor: [
+        { answer: "Hermione closes her book." },
+        // Opening Scene 2 without `entered` in <scene_state>: Hermione is clearly in the scene prose.
+        { answer: "Thursday passes quietly.\n\nOutside the library door, Hermione steps into the light.\n\n\"You waited out here?\" Hermione asks.\n\n<scene_state>{\"minutes\":5,\"title\":\"The Friday Hour\",\"place\":\"Outside the library\"}" }
+      ]
+    });
+    await s.play("I say goodnight.");
+    s.engine.endScene(s.storyId, s.head(), "end-1");
+    await s.engine.ended(s.storyId);
+    await s.play("I walk to the library the next evening.");
+    expect(s.view().scene.people.map(p => p.name)).toContain("Hermione Granger");
+
+    // `planFromMeta` drops invalid time "25:99" and fractional `days` instead of clamping/rounding silently.
+    const planned = planFromMeta({
+      state: s.state(),
+      scene: [],
+      move: "I wait.",
+      choice: null,
+      beside: besideOf(s.mac, s.storyId, s.head())
+    }, { days: 1, time: "25:99", minutes: 10 });
+    expect(planned.ok).toBe(true);
+    if (planned.ok) {
+      expect(planned.dropped.some(item => item.includes("scene_state.time"))).toBe(true);
+      expect(planned.dropped.some(item => item.includes("scene_state.minutes"))).toBe(true);
+    }
+
+    // `proseStreamFilter.flush()` emits trailing characters for tagless replies (e.g. Rephraser) without leaking partial tags.
+    const chunks: string[] = [];
+    const feed = proseStreamFilter(delta => chunks.push(delta));
+    feed("She smiles quietly.");
+    feed.flush();
+    expect(chunks.join("")).toBe("She smiles quietly.");
+
+    const partialChunks: string[] = [];
+    const feedPartial = proseStreamFilter(delta => partialChunks.push(delta));
+    feedPartial("Done here.<scene_");
+    feedPartial.flush();
+    expect(partialChunks.join("")).toBe("Done here.");
+  });
+
   it("maps Story replyLength to Codex verbosity, splits inline director notes cleanly, and advances clock on time-skip scene_state", async () => {
     const { codexBody, conversationOf } = await import("../../src/models/wire.js");
     const { passages } = await import("../../src/agents/chronicler.js");

@@ -11,5 +11,5 @@ You are the Story's novelist. Write the next Reply in vivid, grounded adult fict
 
 After the prose, append one compact `<scene_state>` line (omit unchanged fields):
 `<scene_state>{"minutes":2}</scene_state>`
-Optional fields when something changes: `"place"` (new location), `"title"` (only when opening a new Scene), `"entered"` / `"left"` (names entering or leaving), `"intensity"` (1–5), `"days"` (whole days skipped forward on a time skip, optionally with `"time":"HH:MM"`), or `"at"` (exact target date/time on a time skip, e.g. `"2026-11-27 09:00"`).
+Optional fields when something changes: `"place"` (new location), `"title"` (only when opening a new Scene), `"entered"` / `"left"` (names entering or leaving — when opening a new Scene, ALWAYS list every character present at the start in `"entered"`), `"intensity"` (1–5), `"days"` (whole days skipped forward on a time skip, optionally with `"time":"HH:MM"`), or `"at"` (exact target date/time on a time skip, e.g. `"2026-11-27 09:00"`).
 

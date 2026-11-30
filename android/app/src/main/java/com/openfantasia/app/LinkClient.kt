@@ -57,6 +57,8 @@ class LinkClient(val address: HttpUrl, fingerprint: String, private val deviceTo
         command(listOf("models", "jobs", job.value), linkJson.encodeToString(request), put = true)
     suspend fun setEditorEnabled(request: SetEditorEnabledRequest): ModelsView =
         command(listOf("models", "editor-enabled"), commandJson.encodeToString(request), put = true)
+    suspend fun setRephraserEnabled(request: SetEditorEnabledRequest): ModelsView =
+        command(listOf("models", "rephraser-enabled"), commandJson.encodeToString(request), put = true)
     suspend fun setActor(storyID: String, request: SetActorRequest): ModelsView =
         command(listOf("stories", storyID, "actor"), commandJson.encodeToString(request), put = true)
 

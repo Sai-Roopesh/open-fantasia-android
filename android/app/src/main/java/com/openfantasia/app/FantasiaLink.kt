@@ -71,6 +71,7 @@ interface FantasiaLink {
     suspend fun models(): ModelsView = throw LinkFailure("Models are not on this link")
     suspend fun setJobModel(job: ModelJob, request: SetJobModelRequest): ModelsView = throw LinkFailure("Models are not on this link")
     suspend fun setEditorEnabled(request: SetEditorEnabledRequest): ModelsView = throw LinkFailure("Models are not on this link")
+    suspend fun setRephraserEnabled(request: SetEditorEnabledRequest): ModelsView = throw LinkFailure("Models are not on this link")
     suspend fun setActor(storyID: String, request: SetActorRequest): ModelsView = throw LinkFailure("Models are not on this link")
     suspend fun endScene(storyID: String, request: EndSceneRequest): Accepted
     suspend fun focus(storyID: String, request: FocusRequest): Accepted

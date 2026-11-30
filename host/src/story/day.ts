@@ -184,9 +184,12 @@ export function offersOn(state: State): Offer[] {
   ];
   const kept: Offer[] = [];
   for (const offer of others) {
-    // Prefer durable Engagement ID match over place/keyword heuristics when the Director linked a planned Scene.
+    // Prefer durable Engagement ID match (same Story day or within an hour) over place/keyword heuristics when the Director linked a planned Scene.
     const byId = offer.engagement
-      ? engagements.findIndex(on => on.engagement === offer.engagement && Math.abs(minutesAt(on.at) - minutesAt(offer.at)) <= SAME_TIME_MINUTES)
+      ? engagements.findIndex(on => on.engagement === offer.engagement && (
+          Math.abs(minutesAt(on.at) - minutesAt(offer.at)) <= SAME_TIME_MINUTES
+          || parseStoryTime(on.at)?.day === parseStoryTime(offer.at)?.day
+        ))
       : -1;
     const at = byId >= 0 ? byId : engagements.findIndex(on => sameHappening(on, offer));
     const card = engagements[at];

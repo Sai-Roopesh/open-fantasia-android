@@ -47,6 +47,7 @@ export function modelsView(mac: Mac, catalog: Catalog, traceId: string): ModelsV
       models: offer.models.map(model => ({ id: model.id, name: model.name, efforts: model.efforts, default_effort: model.defaultEffort }))
     })),
     edit_every_reply: editsEveryReply(mac.home),
+    rephrase_every_reply: rephraserOn,
     trace_id: traceId
   };
 }

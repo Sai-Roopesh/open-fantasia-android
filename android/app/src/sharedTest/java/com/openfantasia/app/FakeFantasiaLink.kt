@@ -171,6 +171,7 @@ class FakeFantasiaLink(override var isPaired: Boolean = true) : FantasiaLink {
     }
     val cancels = mutableListOf<String>()
     val editorToggles = mutableListOf<Boolean>()
+    val rephraserToggles = mutableListOf<Boolean>()
     override suspend fun cancelReply(storyID: String): Accepted {
         cancels += storyID
         return Accepted(headEntryID = current.value.headEntryID, traceID = "cancel")
@@ -178,6 +179,11 @@ class FakeFantasiaLink(override var isPaired: Boolean = true) : FantasiaLink {
     override suspend fun setEditorEnabled(request: SetEditorEnabledRequest): ModelsView {
         editorToggles += request.enabled
         modelsView = modelsView.copy(editEveryReply = request.enabled)
+        return modelsView
+    }
+    override suspend fun setRephraserEnabled(request: SetEditorEnabledRequest): ModelsView {
+        rephraserToggles += request.enabled
+        modelsView = modelsView.copy(rephraseEveryReply = request.enabled)
         return modelsView
     }
     override suspend fun setActor(storyID: String, request: SetActorRequest): ModelsView {

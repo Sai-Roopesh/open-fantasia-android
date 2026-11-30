@@ -197,4 +197,30 @@ describe("Atomic Turn Recovery: cancel, discard, rewind, edit, and PathsView enr
       await live.close();
     }
   });
+
+  it("returns the resolved preceding head when rewinding to a Move (even across trailing metadata) and preserves Focus/Linger across Move edit", async () => {
+    const story = hogwartsWorldStoryFile({ title: "Rewind Metadata", place: "The Great Hall", at: "Day 5 18:00", who: ["Hermione Granger"] });
+    const played = playable(story);
+    await played.play("First move.");
+    const reply1 = played.head();
+
+    // Add metadata (Linger + Reply Length) between Reply 1 and Move 2, then play Move 2.
+    played.engine.setLinger(played.storyId, reply1, true, "t-linger");
+    played.engine.setReplyLength(played.storyId, "short", played.head(), "t-len");
+    await played.play("Second move.");
+    const move2 = played.view().exchanges.at(-1)!.move!.entry_id;
+
+    // Rewinding to Move 2 must resolve past metadata to Reply 1 AND return Reply 1 as head_entry_id (not move2!).
+    const rewound = played.engine.rewind(played.storyId, move2, played.head(), "t-rewind-move");
+    expect(rewound.head_entry_id).toBe(reply1);
+    expect(played.head()).toBe(reply1);
+
+    // Editing a Move after setting Linger must preserve Linger on the new Path head.
+    await played.play("Third move.");
+    const move3 = played.view().exchanges.at(-1)!.move!.entry_id;
+    played.engine.setLinger(played.storyId, played.head(), true, "t-linger-2");
+    played.engine.edit(played.storyId, move3, "Third move edited.", played.head(), "t-edit-move3");
+    await played.engine.settled(played.storyId);
+    expect(played.state().scene?.linger).toBe(true);
+  });
 });

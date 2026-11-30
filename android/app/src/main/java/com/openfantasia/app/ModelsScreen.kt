@@ -44,7 +44,8 @@ private sealed interface Opened {
     setActor: (String, ModelChoice) -> Unit,
     modifier: Modifier = Modifier,
     setBackup: (ModelJob, ModelChoice) -> Unit = { _, _ -> },
-    setEditorEnabled: (Boolean) -> Unit = {}
+    setEditorEnabled: (Boolean) -> Unit = {},
+    setRephraserEnabled: (Boolean) -> Unit = {}
 ) {
     var opened by remember { mutableStateOf<Opened?>(null) }
     Column(modifier) {
@@ -90,8 +91,11 @@ private sealed interface Opened {
                         if (index > 0) RowDivider()
                         val open = opened == Opened.Job(job.job)
                         val isEditor = job.job == ModelJob.Editor
-                        val rowLabel = if (isEditor && !editorOn) "Off" else job.model.label
-                        ModelRow(title = job.title, does = job.does, label = rowLabel, open = open, dimmed = isEditor && !editorOn,
+                        val isRephraser = job.job == ModelJob.Writer && job.title.equals("Rephraser", ignoreCase = true)
+                        val rephraserOn = models.rephraseEveryReply ?: !job.model.label.equals("Off", ignoreCase = true)
+                        val isOff = (isEditor && !editorOn) || (isRephraser && !rephraserOn)
+                        val rowLabel = if (isOff) "Off" else job.model.label
+                        ModelRow(title = job.title, does = job.does, label = rowLabel, open = open, dimmed = isOff,
                             first = index == 0, last = index == models.jobs.lastIndex,
                             toggle = { opened = if (open) null else Opened.Job(job.job) }) {
                             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -106,7 +110,18 @@ private sealed interface Opened {
                                     }
                                     if (editorOn) HorizontalDivider(color = FantasiaLine)
                                 }
-                                if (!isEditor || editorOn) {
+                                if (isRephraser) {
+                                    Row(Modifier.fillMaxWidth().testTag("rephraser-toggle"), verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            Text("Rephrase every Reply", style = FantasiaType.plain)
+                                            Text("Rewrites each Reply into natural human speech.", style = FantasiaType.small, color = FantasiaCaption)
+                                        }
+                                        Switch(checked = rephraserOn, onCheckedChange = setRephraserEnabled, enabled = enabled)
+                                    }
+                                    if (rephraserOn) HorizontalDivider(color = FantasiaLine)
+                                }
+                                if (!isOff) {
                                     ModelPicker(models.providers, job.model.choice, enabled, "${job.title}'s model") { setJob(job.job, it) }
                                     HorizontalDivider(color = FantasiaLine)
                                     BackupPicker(models.providers, job.backup.choice, job.backup.label, enabled, "${job.title}'s fallback", collapsible = true) {

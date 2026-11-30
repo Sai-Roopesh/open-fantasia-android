@@ -1,7 +1,7 @@
 import type { Countdown, DayView, NextScene, Passage, SceneCard, SceneEnd, StoryEvent } from "../protocol/generated/link.js";
 import { dayChoicesOf, todayOn } from "../story/day.js";
 import type { Mac } from "../mac.js";
-import type { Entry, ReplyWritten } from "../story/entries.js";
+import { EDIT_KINDS, type Entry, type ReplyWritten } from "../story/entries.js";
 import { besideOf } from "../store/beside.js";
 import type { Reaction, State } from "../story/state.js";
 import { stripSceneState } from "../context/lens.js";
@@ -35,7 +35,11 @@ export function openingEntries(state: State, path: Entry[]): Entry[] | null {
   const closedAt = path.findLastIndex(entry => entry.payload.kind === "scene_closed");
   if (state.scene.closed === "move") {
     let left = closedAt - 1;
-    while (left > 0 && ["redo", "focus_set", "linger_set"].includes(path[left]?.payload.kind ?? "")) left--;
+    while (left > 0) {
+      const kind = path[left]?.payload.kind ?? "";
+      if (["redo", "focus_set", "linger_set"].includes(kind) || EDIT_KINDS.has(kind)) left--;
+      else break;
+    }
     if (path[left]?.payload.kind === "move") return path.slice(left);
   }
   const move = path.findIndex((entry, index) => index > closedAt && entry.payload.kind === "move");

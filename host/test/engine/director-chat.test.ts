@@ -393,4 +393,38 @@ describe("Writers' Room — Talk to the Director (ADR 0027)", () => {
     await played.engine.settled(played.storyId);
     expect(played.state().pendingBriefs.map(b => b.summary)).toContain("Hold the pause longer.");
   });
+
+  it("keeps Day View Writers' Room commit atomic on Director failure and preserves prior session when fresh chat fails", async () => {
+    const story = hogwartsWorldStoryFile({ title: "After curfew", place: "The Gryffindor common room", at: "Day 3 22:40", who: ["Hermione Granger"] });
+    const played = playable(story);
+    await played.play("I say goodnight.");
+    played.engine.endScene(played.storyId, played.head(), "t-end-1");
+    await played.engine.ended(played.storyId);
+    const headBefore = played.head();
+
+    const chatted = await played.engine.sendDirectorMessage(played.storyId, "Build tension around the library.", false, "t-dc-1");
+    expect(chatted.messages).toHaveLength(2);
+
+    // A failing fresh message must NOT destroy the existing open Writers' Room session.
+    played.models.directorChat.then({ fail: "director down 1" }, { fail: "director down 2" });
+    await expect(played.engine.sendDirectorMessage(played.storyId, "Start over", true, "t-dc-fresh-fail")).rejects.toThrow();
+    const afterFreshFail = played.engine.directorChatView(played.storyId, "t-dc-view");
+    expect(afterFreshFail.session_id).toBe(chatted.session_id);
+    expect(afterFreshFail.messages).toHaveLength(2);
+
+    // If Day View commit fails during Outline/Stretch generation, nothing is partially written to the Path and the session stays open.
+    played.models.outline.then({ fail: "outline boom 1" }, { fail: "outline boom 2" });
+    await expect(played.engine.commitDirectorChat(played.storyId, {
+      session_id: chatted.session_id!,
+      after: headBefore,
+      summary: "Build tension around the library.",
+      keep_in_mind: ["Keep Hermione suspicious."],
+      this_scene: null,
+      scope: "future"
+    }, "t-commit-fail")).rejects.toThrow();
+
+    expect(played.head()).toBe(headBefore);
+    expect(played.state().pendingBriefs).toHaveLength(0);
+    expect(played.engine.directorChatView(played.storyId, "t-dc-still-open").session_id).toBe(chatted.session_id);
+  });
 });

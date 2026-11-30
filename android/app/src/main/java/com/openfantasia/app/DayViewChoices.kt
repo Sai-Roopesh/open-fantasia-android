@@ -29,7 +29,7 @@ import com.openfantasia.protocol.*
 
 // Compare the contract's Story time, not its display words (which may include Tomorrow or a weekday).
 internal fun storyMinute(at: String): Long {
-    val match = Regex("Day (\\d+) (\\d{2}):(\\d{2})").matchEntire(at) ?: error("Invalid Story time: $at")
+    val match = Regex("Day (\\d+) (\\d{1,2}):(\\d{2})").matchEntire(at.trim()) ?: return 0L
     val (day, hour, minute) = match.destructured
     return day.toLong() * 1440 + hour.toLong() * 60 + minute.toLong()
 }

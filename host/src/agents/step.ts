@@ -42,6 +42,10 @@ function repairSection(answer: unknown, problems: string[]): string {
 /** A signal that aborts on [outer] or after [ms]. */
 function withTimeout(outer: AbortSignal, ms: number): { signal: AbortSignal; done: () => void } {
   const controller = new AbortController();
+  if (outer.aborted) {
+    controller.abort(outer.reason);
+    return { signal: controller.signal, done: () => {} };
+  }
   const timer = setTimeout(() => controller.abort(new Error(`no answer in ${Math.round(ms / 1000)} seconds`)), ms);
   const stop = () => controller.abort(outer.reason);
   outer.addEventListener("abort", stop, { once: true });
@@ -74,6 +78,7 @@ export async function runAgent<T>(
     tried.add(key);
     let repair: { answer: unknown; problems: string[] } | null = null;
     for (let attempt = 0; attempt < 2; attempt++) {
+      if (signal.aborted) throw signal.reason instanceof Error ? signal.reason : new Error("aborted");
       const timed = withTimeout(signal, budget.ms);
       let answer;
       try {

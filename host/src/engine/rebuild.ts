@@ -18,7 +18,7 @@ export interface Rebuilt {
   replaced: { what: string; mentionedIn: number[] }[];
 }
 
-const COMMON = new Set(["about", "after", "again", "their", "there", "these", "where", "which", "while", "would", "could", "should", "before", "being", "every", "other", "still", "through", "because", "under", "roopesh"]);
+const COMMON = new Set(["about", "after", "again", "their", "there", "these", "where", "which", "while", "would", "could", "should", "before", "being", "every", "other", "still", "through", "because", "under"]);
 
 /** Off-page events the old Path had over a span the rebuild lived again, and the later Replies that share their words. */
 export function replacedEvents(old: Entry[], rebuilt: Entry[]): Rebuilt["replaced"] {

@@ -90,7 +90,7 @@ class StoryActions(
             else "A lesson" to "A line of this Story's Taste: the Story reads it in every Scene."
         is StoryEdit.Brief -> "Your brief" to "What you want more of and less of, one to a line. The Director plans every Stretch from it."
     }
-    val at = day.trim().toIntOrNull()?.takeIf { it > 0 }?.let { "Day $it ${"%02d:%02d".format(minute / 60, minute % 60)}" }
+    val at = day.trim().toIntOrNull()?.takeIf { it > 0 }?.let { "Day $it ${"%02d:%02d".format(Locale.US, minute / 60, minute % 60)}" }
     // Day 1's date: blank for no calendar; otherwise it has to be a date before the clock can be saved.
     val dayOneDate = dateOf(dayOne)
     val dayOneProblem = dayOne.isNotBlank() && dayOneDate == null

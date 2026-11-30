@@ -93,10 +93,10 @@ function pathCard(mac: Mac, { path, entries }: Laid): PathCard {
   const forkState = path.forkedAt ? mac.states.at(path.forkedAt) : null;
   const forkSceneNum = forkState?.scene?.number ?? null;
   const forkSceneLabel = forkState?.scene ? `Scene ${forkState.scene.number} · ${forkState.scene.title}` : null;
-  const began = path.origin === "tried" ? `FROM SCENE ${forkSceneNum} · TRIED ANOTHER WAY`
-    : path.origin === "set_aside" ? `SET ASIDE AT SCENE ${forkSceneNum}`
+  const began = path.origin === "tried" ? (forkSceneNum === null ? "FROM THE BEGINNING · TRIED ANOTHER WAY" : `FROM SCENE ${forkSceneNum} · TRIED ANOTHER WAY`)
+    : path.origin === "set_aside" ? (forkSceneNum === null ? "SET ASIDE" : `SET ASIDE AT SCENE ${forkSceneNum}`)
     : path.origin === "beginning" ? "FROM THE BEGINNING"
-    : path.origin === "edited" ? `FROM SCENE ${forkSceneNum} · EDITED` : "MAIN";
+    : path.origin === "edited" ? (forkSceneNum === null ? "FROM THE BEGINNING · EDITED" : `FROM SCENE ${forkSceneNum} · EDITED`) : "MAIN";
   const label = path.isCurrent ? `${began} · YOU ARE HERE` : began;
   // Its own Scenes: from the one it forked in, or every Scene for a Path that began at the opening.
   const opened = entries.filter(entry => entry.payload.kind === "scene_opened").length;

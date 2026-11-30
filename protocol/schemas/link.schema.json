@@ -2026,6 +2026,10 @@
           "description": "Whether the Editor checks every Reply before showing it (off by default for live streaming and lower token cost).",
           "type": "boolean"
         },
+        "rephrase_every_reply": {
+          "description": "Whether the Rephraser rewrites every Reply into natural human speech.",
+          "type": "boolean"
+        },
         "trace_id": {
           "type": "string"
         }

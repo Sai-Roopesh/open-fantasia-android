@@ -1561,6 +1561,10 @@ export interface ModelsView {
    * Whether the Editor checks every Reply before showing it (off by default for live streaming and lower token cost).
    */
   edit_every_reply?: boolean;
+  /**
+   * Whether the Rephraser rewrites every Reply into natural human speech.
+   */
+  rephrase_every_reply?: boolean;
   trace_id: string;
 }
 /**

@@ -239,9 +239,11 @@ export function buildLink(options: LinkOptions): FastifyInstance {
     return backstageView(mac, storyId, request.traceId);
   });
   app.post<{ Params: { id: string; note: string } }>("/stories/:id/notes/:note/edit", async request => {
+    const storyId = request.params.id;
+    if (!mac.tree.currentPath(storyId)) throw new LinkError("not_found", "That Story is not on this Mac.");
     if (!validNoteEdit(request.body) || !request.body.text.trim()) throw new LinkError("invalid", "A Direction needs its words and active status.");
-    if (!editNote(mac, request.params.id, request.params.note, request.body.text, request.body.active)) throw new LinkError("not_found", "That Direction is not in this Story.");
-    return backstageView(mac, request.params.id, request.traceId);
+    if (!editNote(mac, storyId, request.params.note, request.body.text, request.body.active)) throw new LinkError("not_found", "That Direction is not in this Story.");
+    return backstageView(mac, storyId, request.traceId);
   });
 
   // Writers' Room (Talk to the Director, docs/adr/0027): out-of-character discussion + explicit commit to the Path.

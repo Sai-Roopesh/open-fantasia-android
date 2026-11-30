@@ -177,7 +177,7 @@ export class OpencodeDirectRunner implements ModelRunner {
         }
       });
       if ((response.status !== 503 && response.status !== 429) || attempt >= BUSY_WAITS.length) break;
-      await this.wait(BUSY_WAITS[attempt] ?? 0);
+      await waitWithSignal(this.wait, BUSY_WAITS[attempt] ?? 0, signal);
       if (signal.aborted) throw new Error("OpenCode Go: stopped");
     }
     if (!response.ok) throw await refusal("OpenCode Go", response);
@@ -234,9 +234,14 @@ export class OpencodeDirectRunner implements ModelRunner {
       const sent = { ...body, messages };
       onWire?.(sent);
       const response = await this.openStream(`${BASE}/openai/v1/chat/completions`, sent, key, session, signal);
-      let streamed = "", usage: OpencodeUsage | null = null;
+      let streamed = "", usage: OpencodeUsage | null = null, failed: string | null = null;
       const calls = new Map<number, { id: string; name: string; arguments: string }>();
       await readEvents(response, event => {
+        if (event.error) {
+          const err = event.error as { message?: string } | string;
+          failed = typeof err === "string" ? err : err.message ?? "the call failed";
+          return;
+        }
         if (event.usage && typeof event.usage === "object") usage = event.usage as OpencodeUsage;
         const delta = (event.choices as { delta?: Record<string, unknown> }[] | undefined)?.[0]?.delta;
         if (!delta) return;
@@ -250,6 +255,7 @@ export class OpencodeDirectRunner implements ModelRunner {
           calls.set(idx, entry);
         }
       });
+      if (failed) throw new Error(`OpenCode Go: ${failed}`);
       this.recordUsage(used, usage, onUsage);
       const list = [...calls.entries()].sort((a, b) => a[0] - b[0]).map(([, call]) => call).filter(call => call.name);
       if (list.length === 0 || round >= MOST_ROUNDS) return streamed;
@@ -269,9 +275,14 @@ export class OpencodeDirectRunner implements ModelRunner {
       const sent = { ...body, messages };
       onWire?.(sent);
       const response = await this.openStream(`${BASE}/anthropic/v1/messages`, sent, key, session, signal, { "anthropic-version": "2023-06-01" });
-      let streamed = "", usage: OpencodeUsage = {};
+      let streamed = "", usage: OpencodeUsage = {}, failed: string | null = null;
       const blocks = new Map<number, { type: string; id: string | undefined; name: string | undefined; text: string; json: string }>();
       await readEvents(response, event => {
+        if (event.type === "error" || event.error) {
+          const err = (event.error ?? event) as { message?: string } | string;
+          failed = typeof err === "string" ? err : err.message ?? "the call failed";
+          return;
+        }
         if (event.type === "message_start") usage = { ...usage, ...((event.message as { usage?: OpencodeUsage } | undefined)?.usage ?? {}) };
         else if (event.type === "message_delta" && event.usage && typeof event.usage === "object") usage = { ...usage, ...(event.usage as OpencodeUsage) };
         else if (event.type === "content_block_start" && typeof event.index === "number") {
@@ -284,6 +295,7 @@ export class OpencodeDirectRunner implements ModelRunner {
           else if (entry && delta?.type === "input_json_delta" && typeof delta.partial_json === "string") entry.json += delta.partial_json;
         }
       });
+      if (failed) throw new Error(`OpenCode Go: ${failed}`);
       this.recordUsage(used, Object.keys(usage).length ? usage : null, onUsage);
       const calls = [...blocks.values()].filter(block => block.type === "tool_use" && block.name);
       if (calls.length === 0 || round >= MOST_ROUNDS) return streamed;
@@ -304,22 +316,44 @@ export class OpencodeDirectRunner implements ModelRunner {
       const sent = { ...body, contents };
       onWire?.(sent);
       const response = await this.openStream(url, sent, key, session, signal);
-      let streamed = "", usage: OpencodeUsage | null = null;
+      let streamed = "", usage: OpencodeUsage | null = null, failed: string | null = null;
       const calls: { name: string; args: Record<string, unknown> }[] = [];
       await readEvents(response, event => {
+        if (event.error) {
+          const err = event.error as { message?: string } | string;
+          failed = typeof err === "string" ? err : err.message ?? "the call failed";
+          return;
+        }
         if (event.usageMetadata && typeof event.usageMetadata === "object") usage = event.usageMetadata as OpencodeUsage;
-        for (const part of ((event.candidates as { content?: { parts?: Item[] } }[] | undefined)?.[0]?.content?.parts) ?? []) {
+        const candidate = (event.candidates as { content?: { parts?: Item[] }; finishReason?: string }[] | undefined)?.[0];
+        for (const part of candidate?.content?.parts ?? []) {
           if (!part.thought && typeof part.text === "string" && part.text) { streamed += part.text; onText(part.text); }
           const call = part.functionCall as { name?: string; args?: Record<string, unknown> } | undefined;
           if (call?.name) calls.push({ name: call.name, args: call.args ?? {} });
         }
+        if (candidate?.finishReason && !["STOP", "MAX_TOKENS"].includes(candidate.finishReason) && !streamed && calls.length === 0) {
+          failed = `the answer stopped early (${candidate.finishReason})`;
+        }
       });
+      if (failed) throw new Error(`OpenCode Go: ${failed}`);
       this.recordUsage(used, usage, onUsage);
       if (calls.length === 0 || round >= MOST_ROUNDS) return streamed;
       contents.push({ role: "model", parts: calls.map(c => ({ functionCall: { name: c.name, args: c.args } })) });
       contents.push({ role: "user", parts: calls.map(c => ({ functionResponse: { name: c.name, response: { result: tools.use(c.name, c.args) } } })) });
     }
   }
+}
+
+function waitWithSignal(wait: (ms: number) => Promise<void>, ms: number, signal: AbortSignal): Promise<void> {
+  if (signal.aborted || ms <= 0) return Promise.resolve();
+  return new Promise<void>(resolve => {
+    const done = () => {
+      signal.removeEventListener("abort", done);
+      resolve();
+    };
+    signal.addEventListener("abort", done, { once: true });
+    void wait(ms).then(done, done);
+  });
 }
 
 function parseArgs(raw: unknown): Record<string, unknown> {

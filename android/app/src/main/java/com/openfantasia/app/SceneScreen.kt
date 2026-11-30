@@ -120,7 +120,7 @@ class SceneScrollState(val list: LazyListState) {
     val list = scrollState.list
     var entering by remember { mutableStateOf(true) }
     var viewportSize by remember { mutableStateOf(IntSize.Zero) }
-    var showRedo by rememberSaveable(scene.storyID) { mutableStateOf(false) }
+    var showRedo by rememberSaveable(scene.storyID, scene.headEntryID) { mutableStateOf(false) }
     val clipboard = LocalContext.current.getSystemService(ClipboardManager::class.java)
     val density = LocalDensity.current
     val imeBottom = WindowInsets.ime.getBottom(density)
@@ -150,7 +150,7 @@ class SceneScrollState(val list: LazyListState) {
                     scene.opening?.let { NextSceneCard(it) } ?: SceneTitleCard(scene.scene, portrait, scene.focus, controlsEnabled && scene.dayView == null, focus)
                 }
             }
-            items(scene.exchanges, key = { it.move?.entryID ?: it.reply!!.entryID }) { exchange ->
+            itemsIndexed(scene.exchanges, key = { index, ex -> ex.move?.entryID ?: ex.reply?.entryID ?: "exchange-$index" }) { _, exchange ->
                 Column(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     exchange.move?.let { move ->
                         HeldMove(move, scene.playerCharacter, held = held == move.entryID, dimmed = held != null && held != move.entryID,
@@ -261,9 +261,10 @@ class SceneScrollState(val list: LazyListState) {
     }
     var lastHead by remember { mutableStateOf<String?>(null) }
     val measuredViewport = viewportSize
-    // A new Move, Reply or Scene change brings the player to the end; the turn's line changing, the keyboard opening and
-    // the viewport resizing keep them there only if they are at it.
-    LaunchedEffect(scene.storyID, scene.headEntryID, scene.exchanges, scene.turn.kind, replyComing, scene.dayView, imeBottom, measuredViewport) {
+    val streamingTick = scene.exchanges.lastOrNull()?.reply?.takeIf { it.entryID == STREAMING_ENTRY_ID }?.text?.length ?: 0
+    // A new Move, Reply or Scene change brings the player to the end; streaming deltas, the turn's line changing,
+    // the keyboard opening and the viewport resizing keep them there only if they are already at the end.
+    LaunchedEffect(scene.storyID, scene.headEntryID, scene.exchanges.size, streamingTick, scene.turn.kind, replyComing, scene.dayView, imeBottom, measuredViewport) {
         if (measuredViewport == IntSize.Zero) return@LaunchedEffect
         if (entering) {
             entering = false
@@ -395,8 +396,8 @@ class SceneScrollState(val list: LazyListState) {
         val startDay = dayOf(startAt) ?: 1
         val startMinute = minuteOf(startAt) ?: 0
         val startTotal = (startDay - 1) * 1440 + startMinute
-        var day by remember(confirming, defaultAt) { mutableIntStateOf(dayOf(defaultAt) ?: startDay) }
-        var minute by remember(confirming, defaultAt) { mutableIntStateOf(minuteOf(defaultAt) ?: startMinute) }
+        var day by remember(confirming) { mutableIntStateOf(dayOf(defaultAt) ?: startDay) }
+        var minute by remember(confirming) { mutableIntStateOf(minuteOf(defaultAt) ?: startMinute) }
         var pickingTime by remember(confirming) { mutableStateOf(false) }
         val chosenAt = "Day $day ${"%02d:%02d".format(Locale.US, minute / 60, minute % 60)}"
         val beforeStart = ((day - 1) * 1440 + minute) < startTotal
@@ -698,7 +699,7 @@ class SceneScrollState(val list: LazyListState) {
             Text(card.title, style = FantasiaType.sceneTitle, modifier = Modifier.padding(top = 2.dp))
             Text("${card.place} · ${card.atLabel}", style = FantasiaType.metadata, color = FantasiaSecondary)
             LazyRow(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                items(card.people, key = { it.name }) { person ->
+                itemsIndexed(card.people, key = { index, person -> "${person.name}-$index" }) { _, person ->
                     Portrait(person, person.portraitURL?.let(portrait), Modifier.selectable(selected = person.name == focus,
                         enabled = enabled, role = Role.Button, onClick = { setFocus(person.name) }), focused = person.name == focus)
                 }

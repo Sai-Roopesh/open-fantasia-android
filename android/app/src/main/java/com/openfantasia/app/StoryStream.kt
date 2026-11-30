@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.isActive
 import java.io.IOException
+import java.util.concurrent.atomic.AtomicLong
 
 class StoryStream(
     private val onConnection: (Boolean) -> Unit = {},
@@ -17,9 +18,13 @@ class StoryStream(
 ) {
     fun follow(initial: SceneView): Flow<SceneView> = flow {
         var projection = SceneProjection(initial)
+        val backoffMs = AtomicLong(500L)
         while (currentCoroutineContext().isActive) {
             try {
-                client().events(initial.storyID, projection.lastEventID, projection.view.pathID, projection.view.headEntryID, onConnection).collect { envelope ->
+                client().events(initial.storyID, projection.lastEventID, projection.view.pathID, projection.view.headEntryID) { connected ->
+                    if (connected) backoffMs.set(500L)
+                    onConnection(connected)
+                }.collect { envelope ->
                     val before = projection.view
                     val next = SceneProjection(before)
                     next.apply(envelope)
@@ -49,7 +54,7 @@ class StoryStream(
                 onConnection(false)
                 // The cursor advances only after applying a change, so interrupted streams can resume safely.
             }
-            delay(500)
+            delay(backoffMs.getAndUpdate { (it * 2).coerceAtMost(10_000L) })
         }
     }
 }

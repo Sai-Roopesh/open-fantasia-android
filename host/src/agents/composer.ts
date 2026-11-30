@@ -257,13 +257,13 @@ export function composerCall(ask: ComposerAsk, again?: { draft: string; notes: s
 /**
  * Streams prose deltas cleanly while holding back a tiny trailing window so `<scene_state>` (even split across SSE
  * chunks) is never emitted to the player. Once `<scene_state` appears, everything before it is flushed and the tail
- * is suppressed.
+ * is suppressed. Call `.flush()` at end-of-stream so tagless replies (e.g. Rephraser) do not lose trailing characters.
  */
-export function proseStreamFilter(emit: (delta: string) => void): (chunk: string) => void {
+export function proseStreamFilter(emit: (delta: string) => void): ((chunk: string) => void) & { flush: () => void } {
   const MARKER = "<scene_state";
   let pending = "";
   let stopped = false;
-  return chunk => {
+  const push = (chunk: string) => {
     if (stopped || !chunk) return;
     pending += chunk;
     const lower = pending.toLowerCase();
@@ -281,6 +281,22 @@ export function proseStreamFilter(emit: (delta: string) => void): (chunk: string
       pending = pending.slice(safe);
     }
   };
+  push.flush = () => {
+    if (stopped || !pending) return;
+    const lower = pending.toLowerCase();
+    // Strip any partial `<scene_state` prefix at the very end if the stream cut off mid-tag.
+    let cut = pending.length;
+    for (let len = Math.min(pending.length, MARKER.length - 1); len >= 1; len--) {
+      if (MARKER.startsWith(lower.slice(pending.length - len))) {
+        cut = pending.length - len;
+        break;
+      }
+    }
+    const rest = pending.slice(0, cut);
+    if (rest) emit(rest);
+    pending = "";
+  };
+  return push;
 }
 
 /**
@@ -298,16 +314,19 @@ export async function composeReply(
   onText?: (delta: string) => void
 ) {
   const call = composerCall(ask);
-  return runAgent<{ plan: ScenePlan; reply: string }>(models, choices, {
+  const filter = onText ? proseStreamFilter(onText) : undefined;
+  const result = await runAgent<{ plan: ScenePlan; reply: string }>(models, choices, {
     system: call.system, prompt: call.prompt, conversation: call.conversation, verbosity: call.verbosity, facts: call.facts, tools: call.tools, agent: "actor", traceId, storyId
   }, answer => {
     if (typeof answer !== "string" || !answer.trim()) return { ok: false, problems: ["reply: write the complete Reply"] };
     const { reply, meta } = parseComposedAnswer(answer);
     if (!reply) return { ok: false, problems: ["reply: write the complete Reply"] };
-    const planned = planFromMeta(ask, meta);
+    const planned = planFromMeta(ask, meta, reply);
     if (!planned.ok) return planned;
     return { ok: true, value: { plan: planned.plan, reply }, dropped: planned.dropped };
-  }, BUDGETS.composer, signal, onLookup, onText ? proseStreamFilter(onText) : undefined);
+  }, BUDGETS.composer, signal, onLookup, filter);
+  filter?.flush();
+  return result;
 }
 
 /**

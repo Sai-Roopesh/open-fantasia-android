@@ -2,6 +2,7 @@ import type { Beside } from "../story/beside.js";
 import type { Choice, Entry, Gathered } from "../story/entries.js";
 import type { Beat, SceneCall, State } from "../story/state.js";
 import { LIMITS, stripSceneState, tokens } from "../context/lens.js";
+import { nameIndex, namedIn } from "../story/names.js";
 import { addMinutes, minutesOf, parseAnyTime, parseStoryTime } from "../time.js";
 import { namer } from "./format.js";
 
@@ -66,10 +67,14 @@ export function recordDue(state: State, scene: Entry[]): boolean {
   return exchanges > LONG_SCENE.exchanges || tokens(words.join("\n\n")) > LONG_SCENE.tokens;
 }
 
-/** Strips a stray leading markdown heading or bold date/place banner (`**Friday, 27 Nov — ...**`) from prose. */
+/** Strips a stray leading markdown heading or bold date/place/scene banner (`**Friday, 27 Nov — ...**`) from prose. */
 function cleanProse(text: string): string {
   const stripped = stripSceneState(text);
-  const withoutBanner = stripped.replace(/^(?:#{1,3}\s+[^\n]+|\*\*[^*\n]{4,140}\*\*)\s*\n+/, "");
+  const withoutHeading = stripped.replace(/^#{1,3}\s+[^\n]+\s*\n+/, "");
+  const withoutBanner = withoutHeading.replace(
+    /^\*\*(?=[^*\n]*(?:[—–|·]|scene\s+\d|\b(?:day\s+\d+|monday|tuesday|wednesday|thursday|friday|saturday|sunday|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\b))[^*\n]{4,140}\*\*\s*\n+/i,
+    ""
+  );
   return withoutBanner.trim() || stripped;
 }
 
@@ -160,7 +165,8 @@ function defaultFrame(ask: ComposerAsk): Frame | null {
  */
 export function planFromMeta(
   ask: ComposerAsk,
-  meta: Record<string, unknown> | null
+  meta: Record<string, unknown> | null,
+  replyText?: string
 ): { ok: true; plan: ScenePlan; dropped: string[] } | { ok: false; problems: string[] } {
   const { state } = ask;
   const scene = state.scene;
@@ -170,19 +176,58 @@ export function planFromMeta(
   const raw = meta ?? {};
   if (!meta) dropped.push("scene_state: omitted or unreadable, kept prose with default scene state");
 
-  // 1. Time advance (`at` > `days` + optional `time` > `minutes`, default 2)
+  const parseClockTime = (value: unknown): number | null => {
+    if (typeof value !== "string") return null;
+    const match = /^(\d{1,2}):(\d{2})$/.exec(value.trim());
+    if (!match) return null;
+    const hour = Number(match[1]);
+    const minute = Number(match[2]);
+    if (!Number.isInteger(hour) || !Number.isInteger(minute) || hour < 0 || hour > 23 || minute < 0 || minute > 59) return null;
+    return hour * 60 + minute;
+  };
+
+  // 1. Time advance (`at` > `days` + optional `time` > same-day `time` > `minutes`, default 2)
   const now = parseStoryTime(state.clock);
   let minutes = 2;
+  let timeHandled = false;
   if (typeof raw.at === "string" && now) {
     const target = parseAnyTime(raw.at, state.dayOne);
-    if (target && minutesOf(target) >= minutesOf(now)) minutes = minutesOf(target) - minutesOf(now);
-    else dropped.push(`scene_state.at: ignored invalid or past time "${raw.at}"`);
-  } else if (typeof raw.days === "number" && Number.isFinite(raw.days) && raw.days > 0 && now) {
-    const timeMatch = typeof raw.time === "string" ? /^(\d{1,2}):(\d{2})$/.exec(raw.time.trim()) : null;
-    const targetMinute = timeMatch ? Math.min(23, Number(timeMatch[1])) * 60 + Math.min(59, Number(timeMatch[2])) : now.minuteOfDay;
-    const delta = minutesOf({ day: now.day + Math.round(raw.days), minuteOfDay: targetMinute }) - minutesOf(now);
-    if (delta > 0) minutes = delta;
-  } else if (raw.minutes !== undefined) {
+    if (target && minutesOf(target) >= minutesOf(now)) {
+      minutes = minutesOf(target) - minutesOf(now);
+      timeHandled = true;
+    } else {
+      dropped.push(`scene_state.at: ignored invalid or past time "${raw.at}"`);
+    }
+  }
+  if (!timeHandled && raw.days !== undefined && now) {
+    const days = typeof raw.days === "number" && Number.isInteger(raw.days) && raw.days > 0 && raw.days <= 3650 ? raw.days : null;
+    if (days === null) {
+      dropped.push(`scene_state.days: ignored invalid day skip "${String(raw.days)}"`);
+    } else {
+      let targetMinute = now.minuteOfDay;
+      if (raw.time !== undefined) {
+        const parsedTime = parseClockTime(raw.time);
+        if (parsedTime !== null) targetMinute = parsedTime;
+        else dropped.push(`scene_state.time: ignored invalid clock time "${String(raw.time)}"`);
+      }
+      const delta = minutesOf({ day: now.day + days, minuteOfDay: targetMinute }) - minutesOf(now);
+      if (delta > 0) {
+        minutes = delta;
+        timeHandled = true;
+        if (raw.minutes !== undefined) dropped.push("scene_state.minutes: ignored because days was also provided");
+      }
+    }
+  }
+  if (!timeHandled && raw.time !== undefined && raw.days === undefined && now) {
+    const parsedTime = parseClockTime(raw.time);
+    if (parsedTime !== null && parsedTime >= now.minuteOfDay) {
+      minutes = parsedTime - now.minuteOfDay;
+      timeHandled = true;
+    } else {
+      dropped.push(`scene_state.time: ignored invalid or past same-day time "${String(raw.time)}"`);
+    }
+  }
+  if (!timeHandled && raw.minutes !== undefined) {
     const parsed = typeof raw.minutes === "number" ? raw.minutes : typeof raw.minutes === "string" && /^-?\d+(?:\.\d+)?$/.test(raw.minutes.trim()) ? Number(raw.minutes.trim()) : NaN;
     if (!Number.isFinite(parsed)) dropped.push(`scene_state.minutes: ignored non-numeric value`);
     else if (parsed < 0) return { ok: false, problems: ["minutes: must be >= 0 (clock cannot move backward)"] };
@@ -222,8 +267,22 @@ export function planFromMeta(
   const left = named(rawLeft.filter((v): v is string => typeof v === "string"));
   const pc = state.playerCharacter;
   const before = opensScene ? [] : scene?.here ?? [];
-  const chosenWho = opensScene ? (ask.choice?.who ?? []).filter(name => name !== pc && Boolean(state.people[name])) : [];
-  const here = [...new Set([...before, ...chosenWho, ...entered])];
+  const chosenWho = opensScene ? named(ask.choice?.who ?? []).filter(name => name !== pc) : [];
+  let here = [...new Set([...before, ...chosenWho, ...entered])];
+  // Fallback when opening a new Scene with no explicit cast (`choice.who` empty and Composer omitted `entered`):
+  // infer on-scene characters from the opening prose (preferring the live arrival/dialogue half over any recap intro)
+  // so `scene.people` does not get stuck empty for the whole Scene.
+  if (opensScene && here.length === 0 && replyText) {
+    const nonPc = Object.values(state.people).filter(person => person.name !== pc);
+    if (nonPc.length > 0) {
+      const index = nameIndex(nonPc);
+      const paragraphs = replyText.split(/\n\s*\n/).map(p => p.trim()).filter(Boolean);
+      const focusText = paragraphs.length >= 3 ? paragraphs.slice(Math.floor(paragraphs.length / 2)).join("\n\n") : replyText;
+      const inferred = namedIn(focusText, index);
+      const fallback = inferred.length > 0 ? inferred : namedIn(replyText, index);
+      here = [...new Set(fallback.filter(name => !left.includes(name)))];
+    }
+  }
   const goes = left.filter(name => here.includes(name));
 
   // 4. Intensity (1..5, default 2) and optional note/beats

@@ -108,8 +108,12 @@ class SceneProjection(initial: SceneView) {
         if (event.seq < cursor.seq) return view
         val order = if (event.kind in UNPLACED) null else envelope.id?.let(EventOrder::parse)
         // SSE carries the preceding id into an id-less reply_started event, and a view read mid-turn already knows the
-        // step it is at: that queued start must not set it back.
-        if (event.kind == StoryEventKind.ReplyStarted && view.turn.underWay && view.seq == event.seq) return view
+        // step it is at: that queued start must not set the step back, EXCEPT we still clear any synthetic streaming
+        // passage so a reconnect catch-up's full `reply_delta` replaces rather than duplicates streamed text.
+        if (event.kind == StoryEventKind.ReplyStarted && view.turn.underWay && view.seq == event.seq) {
+            view = view.copy(exchanges = view.exchanges.withoutStreaming())
+            return view
+        }
         if (order != null && order.seq != event.seq && event.kind != StoryEventKind.ReplyStarted) throw LinkFailure("The Mac sent an out-of-order Story change")
         val entry = event.kind in setOf(StoryEventKind.Move, StoryEventKind.Reply, StoryEventKind.SceneOpened, StoryEventKind.SceneClosed, StoryEventKind.FocusSet, StoryEventKind.LingerSet, StoryEventKind.Redo)
         if (entry && (order ?: EventOrder(event.seq)) <= cursor) return view
@@ -117,7 +121,13 @@ class SceneProjection(initial: SceneView) {
             // These say the Scene should be read again; the stream reads its snapshot.
             StoryEventKind.WorldMoved, StoryEventKind.PathChanged -> view
             // The step of the Scene's end under way, or none when it is done (docs/adr/0016); the stream reads the rest.
-            StoryEventKind.SceneEndStep -> view.copy(dayView = view.dayView?.copy(sceneEnd = SceneEnd(step = event.step)))
+            StoryEventKind.SceneEndStep -> view.copy(dayView = view.dayView?.let { day ->
+                day.copy(sceneEnd = SceneEnd(
+                    step = event.step,
+                    failed = null,
+                    rethinking = if (event.step == SceneEndStep.Director) day.sceneEnd.rethinking else null
+                ))
+            })
             StoryEventKind.SceneEndFailed -> view.copy(dayView = view.dayView?.let { day ->
                 event.step?.let { step -> day.copy(sceneEnd = SceneEnd(failed = SceneEndFailure(step = step, reason = event.reason.orEmpty(), traceID = event.traceID.orEmpty()))) } ?: day
             })

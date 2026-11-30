@@ -142,11 +142,15 @@ describe("a Reply arrives whole (docs/adr/0019, docs/adr/0024)", () => {
 
   it("cancels an in-flight Reply cleanly without losing the player's Move, ready for Retry", async () => {
     let calls = 0;
+    let entered!: () => void;
+    const started = new Promise<void>(resolve => { entered = resolve; });
     const slowRunner = {
       async run(_req: unknown, onText: (delta: string) => void, signal: AbortSignal): Promise<string> {
         calls++;
         if (calls === 1) {
           onText("Partial draft...");
+          entered();
+          if (signal.aborted) throw new Error("aborted");
           return new Promise((_resolve, reject) => {
             signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
           });
@@ -156,8 +160,8 @@ describe("a Reply arrives whole (docs/adr/0019, docs/adr/0024)", () => {
     };
     const { mac, engine, storyId, head, events } = playable(slowRunner as never);
     engine.move(storyId, "I raise my glass.", head(), "trace-c");
-    await new Promise(resolve => setTimeout(resolve, 15));
-    engine.cancelReply(storyId, "trace-stop");
+    await started;
+    await engine.cancelReply(storyId, "trace-stop");
     await engine.settled(storyId);
 
     expect(events.at(-1)!.event.kind).toBe("reply_failed");

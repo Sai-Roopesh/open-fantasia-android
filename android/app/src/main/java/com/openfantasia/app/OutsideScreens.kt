@@ -13,6 +13,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -73,8 +74,8 @@ private val FantasiaRumourGround = Color(0xFF30261A)
         OutsideHeader("Journal", back)
         if (journal == null) Loading(Modifier.weight(1f))
         else LazyColumn(Modifier.weight(1f).testTag("journal"), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            for (day in journal.days) {
-                item(key = "day-${day.day}-${day.rows.firstOrNull()?.scene?.number}") { SectionLabel(day.day.uppercase(Locale.ROOT)) }
+            journal.days.forEachIndexed { dayIndex, day ->
+                item(key = "day-$dayIndex-${day.day}") { SectionLabel(day.day.uppercase(Locale.ROOT)) }
                 items(day.rows) { row ->
                     row.scene?.let { scene -> JournalSceneCard(scene) { open(scene.number) } }
                     row.meanwhile?.let { MeanwhileLine(it) }
@@ -150,7 +151,7 @@ private enum class MemoryFilter(val label: String) {
     editNote: (String, String, Boolean) -> Unit = { _, _, _ -> },
     openDirector: () -> Unit = {}
 ) {
-    var tab by remember { mutableStateOf(BackstageTab.Plan) }
+    var tab by rememberSaveable { mutableStateOf(BackstageTab.Plan) }
     Column(modifier.background(BackstageGround)) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp),
@@ -202,8 +203,8 @@ private enum class MemoryFilter(val label: String) {
             return@Column
         }
         var day by remember(backstage.offscreen) { mutableStateOf(backstage.offscreen.firstOrNull()?.day) }
-        var memoryFilter by remember { mutableStateOf(MemoryFilter.All) }
-        var showDiagnostics by remember { mutableStateOf(false) }
+        var memoryFilter by rememberSaveable { mutableStateOf(MemoryFilter.All) }
+        var showDiagnostics by rememberSaveable { mutableStateOf(false) }
 
         LazyColumn(
             Modifier.weight(1f).testTag("backstage"),
@@ -251,7 +252,7 @@ private enum class MemoryFilter(val label: String) {
                     backstage.livesByTier.takeIf { it.close.isNotEmpty() || it.movers.isNotEmpty() || it.others.isNotEmpty() }?.let { lives ->
                         item(key = "lives") { Lives(lives) }
                     }
-                    if (backstage.offscreen.isEmpty() && backstage.threads.isEmpty() && backstage.livesByTier.close.isEmpty() && backstage.livesByTier.movers.isEmpty()) {
+                    if (backstage.offscreen.isEmpty() && backstage.threads.isEmpty() && backstage.livesByTier.close.isEmpty() && backstage.livesByTier.movers.isEmpty() && backstage.livesByTier.others.isEmpty()) {
                         item(key = "world-empty") {
                             Text("Nothing has moved off-screen yet.", style = FantasiaType.meta, color = FantasiaCaption)
                         }
@@ -289,7 +290,7 @@ private enum class MemoryFilter(val label: String) {
                     }
                 }
                 BackstageTab.Prefs -> {
-                    item(key = "notes") { SteeringNotes(backstage.notes, note, besideEnabled, writeNote, sendNote, editNote) }
+                    item(key = "notes") { SteeringNotes(backstage.notes, note, besideEnabled, writeNote, sendNote, editNote, deleteNote) }
                     item(key = "taste") {
                         Column(
                             Modifier.fillMaxWidth().background(BackstageCard, RoundedCornerShape(16.dp))
@@ -558,7 +559,7 @@ private val PurpleGround = Color(0xFF2B2342)
  * The player's notes to the Director (Backstage.dc.html: YOUR NOTES TO THE DIRECTOR; openspec the-outline: The player
  * sees and steers the Outline): a field to write one, and each note with whether the Director has answered it yet.
  */
-@Composable private fun SteeringNotes(notes: List<SteeringNote>, draft: String, enabled: Boolean, write: (String) -> Unit, send: () -> Unit, edit: (String, String, Boolean) -> Unit) {
+@Composable private fun SteeringNotes(notes: List<SteeringNote>, draft: String, enabled: Boolean, write: (String) -> Unit, send: () -> Unit, edit: (String, String, Boolean) -> Unit, delete: (String) -> Unit) {
     Column(Modifier.fillMaxWidth().background(BackstageCard, RoundedCornerShape(16.dp)).padding(horizontal = 16.dp, vertical = 14.dp)
         .testTag("notes"), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         SectionLabel("YOUR DIRECTIONS")
@@ -585,6 +586,7 @@ private val PurpleGround = Color(0xFF2B2342)
                     Row {
                         TextButton(onClick = { editing = true }, enabled = enabled) { Text("Edit") }
                         TextButton(onClick = { edit(note.id, note.text, !active) }, enabled = enabled) { Text(if (active) "Archive" else "Restore") }
+                        if (!active) TextButton(onClick = { delete(note.id) }, enabled = enabled) { Text("Delete", color = FantasiaSecondary) }
                     }
                 }
             }

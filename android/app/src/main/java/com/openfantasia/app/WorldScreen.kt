@@ -5,10 +5,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -75,7 +73,7 @@ private enum class WorldTab(val label: String) { People("People"), Places("Place
         when (tab) {
             WorldTab.People -> People(world.people, portrait, Modifier.weight(1f)) { open = it }
             WorldTab.Places -> Rows(world.places.isEmpty(), "No places yet.", Modifier.weight(1f)) {
-                items(world.places, key = { it.name }) { place ->
+                itemsIndexed(world.places, key = { index, place -> "${place.name}-$index" }) { _, place ->
                     Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(place.name, style = FantasiaType.plain.copy(fontWeight = FontWeight.SemiBold))
                         if (place.description.isNotBlank()) Text(place.description, style = FantasiaType.meta, color = FantasiaSecondary)
@@ -84,7 +82,7 @@ private enum class WorldTab(val label: String) { People("People"), Places("Place
                 }
             }
             WorldTab.Calendar -> Rows(world.calendar.isEmpty(), "Nothing ahead that you know of.", Modifier.weight(1f)) {
-                items(world.calendar, key = { "${it.kind}-${it.name}-${it.atLabel}" }) { item ->
+                itemsIndexed(world.calendar, key = { index, item -> "${item.kind}-${item.name}-${item.atLabel}-$index" }) { _, item ->
                     Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(item.name, style = FantasiaType.plain.copy(fontWeight = FontWeight.SemiBold))
                         Text(item.what, style = FantasiaType.meta, color = FantasiaSecondary)
@@ -112,11 +110,11 @@ private enum class WorldTab(val label: String) { People("People"), Places("Place
     LazyColumn(modifier.testTag("world-people"), contentPadding = PaddingValues(bottom = 16.dp)) {
         if (leads.isNotEmpty()) {
             item(key = "leads") { Label("LEADS", Modifier.padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 6.dp)) }
-            items(leads, key = { "lead-${it.name}" }) { PersonRow(it, portrait, 52.dp, open) }
+            itemsIndexed(leads, key = { index, person -> "lead-${person.name}-$index" }) { _, person -> PersonRow(person, portrait, 52.dp, open) }
         }
         if (others.isNotEmpty()) {
             item(key = "others") { Label("EVERYONE ELSE", Modifier.padding(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 6.dp)) }
-            items(others, key = { "other-${it.name}" }) { PersonRow(it, portrait, 44.dp, open) }
+            itemsIndexed(others, key = { index, person -> "other-${person.name}-$index" }) { _, person -> PersonRow(person, portrait, 44.dp, open) }
         }
     }
 }

@@ -91,10 +91,29 @@ class FantasiaModel(private val link: FantasiaLink, private val previouslyStore:
     private val mutable = MutableStateFlow(FantasiaState(paired = link.isPaired, hostName = link.hostName))
     val state = mutable.asStateFlow()
     private var stream: Job? = null
+    private var homeJob: Job? = null
     private var pastSceneJob: Job? = null
     private var outsideJob: Job? = null
+    private var pathsJob: Job? = null
+    private var directorChatJob: Job? = null
+    private var modelsJob: Job? = null
+    private var storyGen = 0L
     private var pendingMoveID: String? = null
     private var afterSeq = 0L
+
+    private fun isSameStory(storyID: String, gen: Long): Boolean =
+        storyGen == gen && mutable.value.scene?.storyID == storyID
+
+    private suspend fun reloadSceneOnFailure(storyID: String, gen: Long, e: Exception) {
+        if (e is LinkFailure && e.versionMismatch) return
+        try {
+            val fresh = link.scene(storyID)
+            if (isSameStory(storyID, gen)) mutable.update { it.copy(scene = visibleScene(fresh)) }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+        }
+    }
 
     init {
         viewModelScope.launch { link.reachable.collect { reachable ->
@@ -123,7 +142,10 @@ class FantasiaModel(private val link: FantasiaLink, private val previouslyStore:
     }
 
     fun home() {
+        val gen = ++storyGen
         stream?.cancel()
+        homeJob?.cancel()
+        directorChatJob?.cancel()
         closeModels()
         closePastScene()
         closePaths()
@@ -131,28 +153,48 @@ class FantasiaModel(private val link: FantasiaLink, private val previouslyStore:
         closeBackstage()
         closeDirectorChat()
         closeWorld()
-        viewModelScope.launch {
-            mutable.update { it.copy(scene = null, loading = true, problem = null) }
+        closeStoryScreen()
+        mutable.update { it.copy(scene = null, directorChat = null, directorChatDraft = "", directorChatBusy = false, loading = true, problem = null) }
+        homeJob = viewModelScope.launch {
             try {
                 val stories = link.stories().stories
-                mutable.update { it.copy(stories = stories) }
+                if (storyGen == gen) mutable.update { it.copy(stories = stories) }
             } catch (e: CancellationException) { throw e
-            } catch (e: Exception) { showProblem(e)
-            } finally { mutable.update { it.copy(loading = false) } }
+            } catch (e: Exception) { if (storyGen == gen) showProblem(e)
+            } finally { if (storyGen == gen) mutable.update { it.copy(loading = false) } }
         }
     }
 
     fun openStory(storyID: String) {
+        val gen = ++storyGen
         stream?.cancel()
+        homeJob?.cancel()
+        if (mutable.value.scene?.storyID != storyID) {
+            directorChatJob?.cancel()
+            pathsJob?.cancel()
+            outsideJob?.cancel()
+            pastSceneJob?.cancel()
+        }
         stream = viewModelScope.launch {
-            mutable.update { it.copy(loading = true, problem = null) }
+            mutable.update {
+                val switched = it.scene?.storyID != storyID
+                it.copy(
+                    loading = true,
+                    problem = null,
+                    directorChat = if (switched) null else it.directorChat,
+                    directorChatDraft = if (switched) "" else it.directorChatDraft,
+                    directorChatBusy = if (switched) false else it.directorChatBusy
+                )
+            }
             try {
                 val scene = link.scene(storyID)
+                if (storyGen != gen) return@launch
                 pendingMoveID = null
                 afterSeq = 0L
                 mutable.update { it.copy(scene = visibleScene(scene), loading = false, waiting = false) }
                 if (mutable.value.reachable) sendWaitingMove()
                 link.watch(scene).collect { updated ->
+                    if (storyGen != gen) return@collect
                     val finished = updated.turn.kind == TurnStateKind.Failed ||
                         (updated.seq > afterSeq && updated.headEntryID != pendingMoveID && updated.turn.kind == TurnStateKind.Idle)
                     if (finished) pendingMoveID = null
@@ -160,8 +202,8 @@ class FantasiaModel(private val link: FantasiaLink, private val previouslyStore:
                     sendHeldReaction()
                 }
             } catch (e: CancellationException) { throw e
-            } catch (e: Exception) { showProblem(e)
-            } finally { mutable.update { it.copy(loading = false) } }
+            } catch (e: Exception) { if (storyGen == gen) showProblem(e)
+            } finally { if (storyGen == gen) mutable.update { it.copy(loading = false) } }
         }
     }
 
@@ -211,15 +253,19 @@ class FantasiaModel(private val link: FantasiaLink, private val previouslyStore:
 
     fun openPaths() {
         val scene = mutable.value.scene ?: return
+        val gen = storyGen
+        pathsJob?.cancel()
         mutable.update { it.copy(showingPaths = true, paths = null, problem = null) }
-        viewModelScope.launch {
-            try { val paths = link.paths(scene.storyID); mutable.update { it.copy(paths = paths) }
+        pathsJob = viewModelScope.launch {
+            try {
+                val paths = link.paths(scene.storyID)
+                if (isSameStory(scene.storyID, gen) && mutable.value.showingPaths) mutable.update { it.copy(paths = paths) }
             } catch (e: CancellationException) { throw e
-            } catch (e: Exception) { showProblem(e) }
+            } catch (e: Exception) { if (isSameStory(scene.storyID, gen)) showProblem(e) }
         }
     }
 
-    fun closePaths() { mutable.update { it.copy(showingPaths = false, paths = null) } }
+    fun closePaths() { pathsJob?.cancel(); pathsJob = null; mutable.update { it.copy(showingPaths = false, paths = null) } }
 
     fun openWorld() = openOutside({ it.copy(showingWorld = true, world = null) }) { id -> link.world(id).let { view -> { s: FantasiaState -> s.copy(world = view) } } }
     fun closeWorld() { outsideJob?.cancel(); mutable.update { it.copy(showingWorld = false, world = null, showingEveryone = false, people = null, personPage = null, editing = null) } }
@@ -233,20 +279,26 @@ class FantasiaModel(private val link: FantasiaLink, private val previouslyStore:
     /** Reads everyone in the Story, for the list and the Group picker. */
     fun loadPeople() {
         val scene = mutable.value.scene ?: return
+        val gen = storyGen
         viewModelScope.launch {
-            try { val people = link.people(scene.storyID); mutable.update { it.copy(people = people) }
+            try {
+                val people = link.people(scene.storyID)
+                if (isSameStory(scene.storyID, gen)) mutable.update { it.copy(people = people) }
             } catch (e: CancellationException) { throw e
-            } catch (e: Exception) { showProblem(e) }
+            } catch (e: Exception) { if (isSameStory(scene.storyID, gen)) showProblem(e) }
         }
     }
 
     /** Opens someone's page from Everyone in the Story. */
     fun openPersonPage(name: String) {
         val scene = mutable.value.scene ?: return
+        val gen = storyGen
         viewModelScope.launch {
-            try { val person = link.person(scene.storyID, name); mutable.update { it.copy(personPage = person) }
+            try {
+                val person = link.person(scene.storyID, name)
+                if (isSameStory(scene.storyID, gen)) mutable.update { it.copy(personPage = person) }
             } catch (e: CancellationException) { throw e
-            } catch (e: Exception) { showProblem(e) }
+            } catch (e: Exception) { if (isSameStory(scene.storyID, gen)) showProblem(e) }
         }
     }
     fun closePersonPage() { mutable.update { it.copy(personPage = null) } }
@@ -254,10 +306,13 @@ class FantasiaModel(private val link: FantasiaLink, private val previouslyStore:
     /** Opens the editor on someone, as the Story keeps them, who they really are included. */
     fun editPerson(name: String) {
         val scene = mutable.value.scene ?: return
+        val gen = storyGen
         viewModelScope.launch {
-            try { val person = link.person(scene.storyID, name); mutable.update { it.copy(editing = PersonEditing(person)) }
+            try {
+                val person = link.person(scene.storyID, name)
+                if (isSameStory(scene.storyID, gen)) mutable.update { it.copy(editing = PersonEditing(person)) }
             } catch (e: CancellationException) { throw e
-            } catch (e: Exception) { showProblem(e) }
+            } catch (e: Exception) { if (isSameStory(scene.storyID, gen)) showProblem(e) }
         }
     }
     fun newPerson() { mutable.update { it.copy(editing = PersonEditing(null)) } }
@@ -271,17 +326,23 @@ class FantasiaModel(private val link: FantasiaLink, private val previouslyStore:
         val state = mutable.value
         val scene = state.scene ?: return
         if (!state.canChangePath) return
+        val gen = storyGen
         mutable.update { it.copy(editing = it.editing?.copy(problem = null, saving = true)) }
         viewModelScope.launch {
             try {
                 val accepted = link.setPerson(scene.storyID, name, edit.copy(after = scene.headEntryID))
                 if (portrait != null) link.uploadPortrait(scene.storyID, name, portrait.bytes, portrait.type, accepted.headEntryID)
-                mutable.update { it.copy(editing = null) }
-                afterEdit(scene.storyID)
+                if (isSameStory(scene.storyID, gen)) {
+                    mutable.update { it.copy(editing = null) }
+                    afterEdit(scene.storyID, gen)
+                }
             } catch (e: CancellationException) { throw e
             } catch (e: Exception) {
-                val reason = (e as? LinkFailure)?.reason ?: "The Mac is unreachable. Nothing was saved."
-                mutable.update { it.copy(editing = it.editing?.copy(problem = reason, saving = false)) }
+                if (isSameStory(scene.storyID, gen)) {
+                    val reason = (e as? LinkFailure)?.reason ?: "The Mac is unreachable. Nothing was saved."
+                    mutable.update { it.copy(editing = it.editing?.copy(problem = reason, saving = false)) }
+                    reloadSceneOnFailure(scene.storyID, gen, e)
+                }
             }
         }
     }
@@ -307,24 +368,32 @@ class FantasiaModel(private val link: FantasiaLink, private val previouslyStore:
         val state = mutable.value
         val scene = state.scene ?: return
         if (!state.canChangePath) return
+        val gen = storyGen
         mutable.update { it.copy(sending = true, problem = null) }
         viewModelScope.launch {
-            try { change(scene); afterEdit(scene.storyID)
+            try {
+                change(scene)
+                if (isSameStory(scene.storyID, gen)) afterEdit(scene.storyID, gen)
             } catch (e: CancellationException) { throw e
-            } catch (e: Exception) { showProblem(e)
+            } catch (e: Exception) {
+                if (isSameStory(scene.storyID, gen)) {
+                    showProblem(e)
+                    reloadSceneOnFailure(scene.storyID, gen, e)
+                }
             } finally { mutable.update { it.copy(sending = false) } }
         }
     }
 
     /** Reads again what an edit changed: the Scene's head, and whichever of the World, Everyone and a page is open. */
-    private suspend fun afterEdit(storyID: String) {
+    private suspend fun afterEdit(storyID: String, gen: Long = storyGen) {
         val fresh = link.scene(storyID)
+        if (!isSameStory(storyID, gen)) return
         mutable.update { it.copy(scene = visibleScene(fresh)) }
         val state = mutable.value
-        if (state.showingWorld) link.world(storyID).let { world -> mutable.update { it.copy(world = world) } }
-        if (state.showingEveryone) link.people(storyID).let { people -> mutable.update { it.copy(people = people) } }
-        state.personPage?.let { page -> link.person(storyID, page.name).let { person -> mutable.update { it.copy(personPage = person) } } }
-        if (state.showingBackstage) link.backstage(storyID).let { backstage -> mutable.update { it.copy(backstage = backstage) } }
+        if (state.showingWorld) link.world(storyID).let { world -> if (isSameStory(storyID, gen)) mutable.update { it.copy(world = world) } }
+        if (state.showingEveryone) link.people(storyID).let { people -> if (isSameStory(storyID, gen)) mutable.update { it.copy(people = people) } }
+        state.personPage?.let { page -> link.person(storyID, page.name).let { person -> if (isSameStory(storyID, gen)) mutable.update { it.copy(personPage = person) } } }
+        if (state.showingBackstage) link.backstage(storyID).let { backstage -> if (isSameStory(storyID, gen)) mutable.update { it.copy(backstage = backstage) } }
     }
     fun openStoryScreen() = openOutside({ it.copy(showingStory = true, story = null) }) { id -> link.story(id).let { view -> { s: FantasiaState -> s.copy(story = view) } } }
     fun closeStoryScreen() { outsideJob?.cancel(); mutable.update { it.copy(showingStory = false, story = null, storyEditing = null) } }
@@ -336,6 +405,7 @@ class FantasiaModel(private val link: FantasiaLink, private val previouslyStore:
         val state = mutable.value
         val scene = state.scene ?: return
         if (!state.canChangePath || scene.replyLength == length) return
+        val gen = storyGen
         val previousLength = scene.replyLength
         mutable.update {
             it.copy(
@@ -348,23 +418,28 @@ class FantasiaModel(private val link: FantasiaLink, private val previouslyStore:
         viewModelScope.launch {
             try {
                 val updated = link.setReplyLength(scene.storyID, ReplyLengthRequest(after = scene.headEntryID, length = length))
-                mutable.update {
-                    it.copy(
-                        scene = it.scene?.copy(headEntryID = updated.headEntryID, replyLength = updated.replyLength),
-                        story = if (it.showingStory) updated else it.story
-                    )
+                if (isSameStory(scene.storyID, gen)) {
+                    mutable.update {
+                        it.copy(
+                            scene = it.scene?.copy(headEntryID = updated.headEntryID, replyLength = updated.replyLength),
+                            story = if (it.showingStory) updated else it.story
+                        )
+                    }
+                    afterEdit(scene.storyID, gen)
                 }
-                afterEdit(scene.storyID)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                mutable.update {
-                    it.copy(
-                        scene = it.scene?.copy(replyLength = previousLength),
-                        story = previousLength?.let { prev -> it.story?.copy(replyLength = prev) } ?: it.story
-                    )
+                if (isSameStory(scene.storyID, gen)) {
+                    mutable.update {
+                        it.copy(
+                            scene = it.scene?.copy(replyLength = previousLength),
+                            story = previousLength?.let { prev -> it.story?.copy(replyLength = prev) } ?: it.story
+                        )
+                    }
+                    showProblem(e)
+                    reloadSceneOnFailure(scene.storyID, gen, e)
                 }
-                showProblem(e)
             } finally {
                 mutable.update { it.copy(sending = false) }
             }
@@ -431,18 +506,24 @@ class FantasiaModel(private val link: FantasiaLink, private val previouslyStore:
         val state = mutable.value
         val scene = state.scene ?: return
         if (!state.canChangePath) return
+        val gen = storyGen
         mutable.update { it.copy(sending = true, problem = null, storyEditing = it.storyEditing?.copy(problem = null, saving = true)) }
         viewModelScope.launch {
             try {
                 val story = change(scene) as? StoryView
-                mutable.update { it.copy(story = if (it.showingStory && story != null) story else it.story, storyEditing = null) }
-                afterEdit(scene.storyID)
+                if (isSameStory(scene.storyID, gen)) {
+                    mutable.update { it.copy(story = if (it.showingStory && story != null) story else it.story, storyEditing = null) }
+                    afterEdit(scene.storyID, gen)
+                }
             } catch (e: CancellationException) { throw e
             } catch (e: Exception) {
-                if (inSheet && mutable.value.storyEditing != null) {
-                    val reason = (e as? LinkFailure)?.reason ?: "The Mac is unreachable. Nothing was saved."
-                    mutable.update { it.copy(storyEditing = it.storyEditing?.copy(problem = reason, saving = false)) }
-                } else showProblem(e)
+                if (isSameStory(scene.storyID, gen)) {
+                    if (inSheet && mutable.value.storyEditing != null) {
+                        val reason = (e as? LinkFailure)?.reason ?: "The Mac is unreachable. Nothing was saved."
+                        mutable.update { it.copy(storyEditing = it.storyEditing?.copy(problem = reason, saving = false)) }
+                    } else showProblem(e)
+                    reloadSceneOnFailure(scene.storyID, gen, e)
+                }
             } finally { mutable.update { it.copy(sending = false) } }
         }
     }
@@ -458,7 +539,8 @@ class FantasiaModel(private val link: FantasiaLink, private val previouslyStore:
     }
     fun closeDirectorChat() {
         outsideJob?.cancel()
-        mutable.update { it.copy(showingDirectorChat = false, directorChatBusy = false) }
+        val stillBusy = directorChatJob?.isActive == true
+        mutable.update { it.copy(showingDirectorChat = false, directorChatBusy = stillBusy) }
     }
     fun writeDirectorChatDraft(text: String) { mutable.update { it.copy(directorChatDraft = text) } }
 
@@ -467,26 +549,29 @@ class FantasiaModel(private val link: FantasiaLink, private val previouslyStore:
         val scene = state.scene ?: return
         val text = state.directorChatDraft.trim()
         if (text.isEmpty() || state.directorChatBusy) return
+        val gen = storyGen
         val beforeCount = state.directorChat?.messages?.size ?: 0
         mutable.update { it.copy(directorChatBusy = true, directorChatDraft = "", problem = null) }
-        viewModelScope.launch {
+        directorChatJob = viewModelScope.launch {
             try {
                 val updated = link.sendDirectorMessage(scene.storyID, DirectorChatMessageRequest(text = text, fresh = fresh))
-                mutable.update { it.copy(directorChat = updated) }
+                if (isSameStory(scene.storyID, gen)) mutable.update { it.copy(directorChat = updated) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                val synced = if (e !is LinkFailure || !e.versionMismatch) {
-                    runCatching { link.directorChat(scene.storyID) }.getOrNull()
-                } else null
-                if (synced != null && synced.messages.size > beforeCount) {
-                    mutable.update { it.copy(directorChat = synced, problem = null) }
-                } else {
-                    mutable.update { it.copy(directorChat = synced ?: it.directorChat, directorChatDraft = text) }
-                    showProblem(e)
+                if (isSameStory(scene.storyID, gen)) {
+                    val synced = if (e !is LinkFailure || !e.versionMismatch) {
+                        runCatching { link.directorChat(scene.storyID) }.getOrNull()
+                    } else null
+                    if (synced != null && synced.messages.size > beforeCount) {
+                        mutable.update { it.copy(directorChat = synced, problem = null) }
+                    } else {
+                        mutable.update { it.copy(directorChat = synced ?: it.directorChat, directorChatDraft = text) }
+                        showProblem(e)
+                    }
                 }
             } finally {
-                mutable.update { it.copy(directorChatBusy = false) }
+                if (isSameStory(scene.storyID, gen)) mutable.update { it.copy(directorChatBusy = false) }
             }
         }
     }
@@ -496,17 +581,18 @@ class FantasiaModel(private val link: FantasiaLink, private val previouslyStore:
         val scene = state.scene ?: return
         val sessionID = state.directorChat?.sessionID ?: return
         if (state.directorChatBusy) return
+        val gen = storyGen
         mutable.update { it.copy(directorChatBusy = true, problem = null) }
-        viewModelScope.launch {
+        directorChatJob = viewModelScope.launch {
             try {
                 val updated = link.proposeDirectorBrief(scene.storyID, DirectorChatSessionRequest(sessionID = sessionID))
-                mutable.update { it.copy(directorChat = updated) }
+                if (isSameStory(scene.storyID, gen)) mutable.update { it.copy(directorChat = updated) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                showProblem(e)
+                if (isSameStory(scene.storyID, gen)) showProblem(e)
             } finally {
-                mutable.update { it.copy(directorChatBusy = false) }
+                if (isSameStory(scene.storyID, gen)) mutable.update { it.copy(directorChatBusy = false) }
             }
         }
     }
@@ -518,9 +604,10 @@ class FantasiaModel(private val link: FantasiaLink, private val previouslyStore:
         val scene = state.scene ?: return
         val sessionID = state.directorChat?.sessionID ?: return
         if (state.directorChatBusy) return
-        val after = state.directorChat.headEntryID
+        val gen = storyGen
+        val after = scene.headEntryID
         mutable.update { it.copy(directorChatBusy = true, problem = null) }
-        viewModelScope.launch {
+        directorChatJob = viewModelScope.launch {
             try {
                 link.commitDirectorChat(
                     scene.storyID,
@@ -535,22 +622,32 @@ class FantasiaModel(private val link: FantasiaLink, private val previouslyStore:
                 )
                 val fresh = link.scene(scene.storyID)
                 val freshBackstage = if (mutable.value.showingBackstage) runCatching { link.backstage(scene.storyID) }.getOrNull() else null
-                mutable.update {
-                    it.copy(
-                        scene = visibleScene(fresh),
-                        backstage = freshBackstage ?: it.backstage,
-                        showingDirectorChat = false,
-                        directorChat = null,
-                        directorChatDraft = "",
-                        problem = null
-                    )
+                if (isSameStory(scene.storyID, gen)) {
+                    mutable.update {
+                        it.copy(
+                            scene = visibleScene(fresh),
+                            backstage = freshBackstage ?: it.backstage,
+                            showingDirectorChat = false,
+                            directorChat = null,
+                            directorChatDraft = "",
+                            problem = null
+                        )
+                    }
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                showProblem(e)
+                if (isSameStory(scene.storyID, gen)) {
+                    showProblem(e)
+                    reloadSceneOnFailure(scene.storyID, gen, e)
+                    if (e !is LinkFailure || !e.versionMismatch) {
+                        runCatching { link.directorChat(scene.storyID) }.getOrNull()?.let { synced ->
+                            if (isSameStory(scene.storyID, gen)) mutable.update { it.copy(directorChat = synced) }
+                        }
+                    }
+                }
             } finally {
-                mutable.update { it.copy(directorChatBusy = false) }
+                if (isSameStory(scene.storyID, gen)) mutable.update { it.copy(directorChatBusy = false) }
             }
         }
     }
@@ -560,17 +657,18 @@ class FantasiaModel(private val link: FantasiaLink, private val previouslyStore:
         val scene = state.scene ?: return
         val sessionID = state.directorChat?.sessionID ?: return
         if (state.directorChatBusy) return
+        val gen = storyGen
         mutable.update { it.copy(directorChatBusy = true, problem = null) }
-        viewModelScope.launch {
+        directorChatJob = viewModelScope.launch {
             try {
                 val updated = link.discardDirectorChat(scene.storyID, DirectorChatSessionRequest(sessionID = sessionID))
-                mutable.update { it.copy(directorChat = updated, directorChatDraft = "") }
+                if (isSameStory(scene.storyID, gen)) mutable.update { it.copy(directorChat = updated, directorChatDraft = "") }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                showProblem(e)
+                if (isSameStory(scene.storyID, gen)) showProblem(e)
             } finally {
-                mutable.update { it.copy(directorChatBusy = false) }
+                if (isSameStory(scene.storyID, gen)) mutable.update { it.copy(directorChatBusy = false) }
             }
         }
     }
@@ -578,12 +676,15 @@ class FantasiaModel(private val link: FantasiaLink, private val previouslyStore:
     /** Opens a screen outside the Scene and reads it from the Mac, only now that it is visited. */
     private fun openOutside(open: (FantasiaState) -> FantasiaState, read: suspend (String) -> (FantasiaState) -> FantasiaState) {
         val scene = mutable.value.scene ?: return
+        val gen = storyGen
         outsideJob?.cancel()
         mutable.update { open(it).copy(problem = null) }
         outsideJob = viewModelScope.launch {
-            try { val apply = read(scene.storyID); mutable.update(apply)
+            try {
+                val apply = read(scene.storyID)
+                if (isSameStory(scene.storyID, gen)) mutable.update(apply)
             } catch (e: CancellationException) { throw e
-            } catch (e: Exception) { showProblem(e) }
+            } catch (e: Exception) { if (isSameStory(scene.storyID, gen)) showProblem(e) }
         }
     }
 
@@ -651,20 +752,26 @@ class FantasiaModel(private val link: FantasiaLink, private val previouslyStore:
         val state = mutable.value
         val scene = state.scene ?: return
         if (!state.canChangePath) return
+        val gen = storyGen
         mutable.update { it.copy(sending = true, problem = null) }
         viewModelScope.launch {
             try {
                 command(scene)
                 val fresh = link.scene(scene.storyID)
+                if (!isSameStory(scene.storyID, gen)) return@launch
                 if (staysOnPaths) {
                     val paths = link.paths(scene.storyID)
-                    mutable.update { it.copy(scene = visibleScene(fresh), paths = paths) }
+                    if (isSameStory(scene.storyID, gen)) mutable.update { it.copy(scene = visibleScene(fresh), paths = paths) }
                 } else {
                     closePastScene()
                     mutable.update { it.copy(scene = visibleScene(fresh), showingPaths = false, paths = null) }
                 }
             } catch (e: CancellationException) { throw e
-            } catch (e: Exception) { showProblem(e)
+            } catch (e: Exception) {
+                if (isSameStory(scene.storyID, gen)) {
+                    showProblem(e)
+                    reloadSceneOnFailure(scene.storyID, gen, e)
+                }
             } finally { mutable.update { it.copy(sending = false) } }
         }
     }
@@ -724,11 +831,13 @@ class FantasiaModel(private val link: FantasiaLink, private val previouslyStore:
 
     // Moves and Day View choices are the same turn on the Mac, including acceptance before the stream catches up.
     private fun sendTurn(scene: SceneView, clearDraft: String? = null, giveBack: WaitingMove? = null, command: suspend () -> TurnAccepted) {
+        val gen = storyGen
         afterSeq = scene.seq
         mutable.update { it.copy(sending = true, problem = null) }
         viewModelScope.launch {
             try {
                 val accepted = command()
+                if (!isSameStory(scene.storyID, gen)) return@launch
                 pendingMoveID = accepted.moveEntryID
                 val current = mutable.value.scene
                 val finished = current != null && (current.turn.kind == TurnStateKind.Failed ||
@@ -736,13 +845,11 @@ class FantasiaModel(private val link: FantasiaLink, private val previouslyStore:
                 mutable.update { it.copy(draft = if (clearDraft != null && it.draft == clearDraft) "" else it.draft, waiting = !finished) }
             } catch (e: CancellationException) { throw e
             } catch (e: Exception) {
-                showProblem(e)
-                if (giveBack != null) mutable.update { it.copy(draft = giveBack(giveBack, it.draft)) }
-                // Re-read the Mac's head before another command; a refused or interrupted turn can leave the view behind.
-                if (e !is LinkFailure || !e.versionMismatch) {
-                    try { val fresh = link.scene(scene.storyID); mutable.update { it.copy(scene = visibleScene(fresh)) }
-                    } catch (cancelled: CancellationException) { throw cancelled
-                    } catch (_: Exception) { }
+                if (isSameStory(scene.storyID, gen)) {
+                    showProblem(e)
+                    if (giveBack != null) mutable.update { it.copy(draft = giveBack(giveBack, it.draft)) }
+                    // Re-read the Mac's head before another command; a refused or interrupted turn can leave the view behind.
+                    reloadSceneOnFailure(scene.storyID, gen, e)
                 }
             } finally { mutable.update { it.copy(sending = false) } }
         }
@@ -773,6 +880,9 @@ class FantasiaModel(private val link: FantasiaLink, private val previouslyStore:
     /** Turns the Editor on or off for every Story. */
     fun setEditorEnabled(enabled: Boolean) = changeModels { link.setEditorEnabled(SetEditorEnabledRequest(enabled = enabled)) }
 
+    /** Turns the Rephraser on or off for every Story. */
+    fun setRephraserEnabled(enabled: Boolean) = changeModels { link.setRephraserEnabled(SetEditorEnabledRequest(enabled = enabled)) }
+
     /** Sets a Story's own Actor, or null for the one its Story File names. */
     fun setActor(storyID: String, choice: ModelChoice?) = changeModels { link.setActor(storyID, SetActorRequest(model = choice)) }
 
@@ -781,17 +891,20 @@ class FantasiaModel(private val link: FantasiaLink, private val previouslyStore:
         val state = mutable.value
         val scene = state.scene ?: return
         if (!state.replyComing || state.sending || !state.reachable || state.problem?.needsUpdate == true) return
+        val gen = storyGen
         mutable.update { it.copy(sending = true, problem = null) }
         viewModelScope.launch {
             try {
                 link.cancelReply(scene.storyID)
                 val fresh = link.scene(scene.storyID)
-                pendingMoveID = null
-                mutable.update { it.copy(scene = visibleScene(fresh), waiting = false) }
+                if (isSameStory(scene.storyID, gen)) {
+                    pendingMoveID = null
+                    mutable.update { it.copy(scene = visibleScene(fresh), waiting = false) }
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                showProblem(e)
+                if (isSameStory(scene.storyID, gen)) showProblem(e)
             } finally {
                 mutable.update { it.copy(sending = false) }
             }
@@ -803,22 +916,28 @@ class FantasiaModel(private val link: FantasiaLink, private val previouslyStore:
         val state = mutable.value
         val scene = state.scene ?: return
         if (!state.canChangePath) return
+        val gen = storyGen
         mutable.update { it.copy(sending = true, problem = null) }
         viewModelScope.launch {
             try {
                 val result = link.discardMove(scene.storyID, DiscardMoveRequest(after = scene.headEntryID))
                 val fresh = link.scene(scene.storyID)
-                pendingMoveID = null
-                mutable.update { current ->
-                    val restored = result.discardedText?.takeIf { it.isNotBlank() }?.let { text ->
-                        if (current.draft.isBlank()) text else "$text\n${current.draft}"
-                    } ?: current.draft
-                    current.copy(scene = visibleScene(fresh), draft = restored, waiting = false)
+                if (isSameStory(scene.storyID, gen)) {
+                    pendingMoveID = null
+                    mutable.update { current ->
+                        val restored = result.discardedText?.takeIf { it.isNotBlank() }?.let { text ->
+                            if (current.draft.isBlank()) text else "$text\n${current.draft}"
+                        } ?: current.draft
+                        current.copy(scene = visibleScene(fresh), draft = restored, waiting = false)
+                    }
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                showProblem(e)
+                if (isSameStory(scene.storyID, gen)) {
+                    showProblem(e)
+                    reloadSceneOnFailure(scene.storyID, gen, e)
+                }
             } finally {
                 mutable.update { it.copy(sending = false) }
             }
@@ -827,8 +946,9 @@ class FantasiaModel(private val link: FantasiaLink, private val previouslyStore:
 
     private fun changeModels(change: suspend () -> ModelsView) {
         if (!mutable.value.reachable) return
+        modelsJob?.cancel()
         mutable.update { it.copy(problem = null) }
-        viewModelScope.launch {
+        modelsJob = viewModelScope.launch {
             try { val models = change(); mutable.update { it.copy(models = models) }
             } catch (e: CancellationException) { throw e
             } catch (e: Exception) { showProblem(e) }
@@ -844,14 +964,15 @@ class FantasiaModel(private val link: FantasiaLink, private val previouslyStore:
         val scene = state.scene ?: return
         if (scene.dayView?.sceneEnd?.failed == null || state.loading || state.sending || state.waiting ||
             !state.reachable || state.problem?.needsUpdate == true) return
+        val gen = storyGen
         mutable.update { it.copy(sending = true, problem = null) }
         viewModelScope.launch {
             try {
                 link.retry(scene.storyID, RetryRequest(model = model))
                 val fresh = link.scene(scene.storyID)
-                mutable.update { it.copy(scene = visibleScene(fresh)) }
+                if (isSameStory(scene.storyID, gen)) mutable.update { it.copy(scene = visibleScene(fresh)) }
             } catch (e: CancellationException) { throw e
-            } catch (e: Exception) { showProblem(e)
+            } catch (e: Exception) { if (isSameStory(scene.storyID, gen)) showProblem(e)
             } finally { mutable.update { it.copy(sending = false) } }
         }
     }
@@ -861,17 +982,26 @@ class FantasiaModel(private val link: FantasiaLink, private val previouslyStore:
         val state = mutable.value
         val scene = state.scene ?: return
         if (scene.turn.kind != TurnStateKind.Failed || state.sending || state.waiting || !state.reachable || state.problem?.needsUpdate == true) return
+        val gen = storyGen
         afterSeq = scene.seq
         mutable.update { it.copy(sending = true, problem = null) }
         viewModelScope.launch {
             try {
                 val accepted = link.retry(scene.storyID, RetryRequest(model = model))
+                if (!isSameStory(scene.storyID, gen)) return@launch
                 pendingMoveID = accepted.moveEntryID
                 val current = mutable.value.scene
-                val finished = current != null && current.seq > scene.seq && current.headEntryID != accepted.moveEntryID && current.turn.kind == TurnStateKind.Idle
+                val finished = current != null && (
+                    (current.turn.kind == TurnStateKind.Failed && current.turn.traceID == accepted.traceID) ||
+                    (current.seq > scene.seq && current.headEntryID != accepted.moveEntryID && current.turn.kind == TurnStateKind.Idle)
+                )
                 mutable.update { it.copy(waiting = !finished) }
             } catch (e: CancellationException) { throw e
-            } catch (e: Exception) { showProblem(e)
+            } catch (e: Exception) {
+                if (isSameStory(scene.storyID, gen)) {
+                    showProblem(e)
+                    reloadSceneOnFailure(scene.storyID, gen, e)
+                }
             } finally { mutable.update { it.copy(sending = false) } }
         }
     }
@@ -892,23 +1022,24 @@ class FantasiaModel(private val link: FantasiaLink, private val previouslyStore:
         val state = mutable.value
         val scene = state.scene ?: return
         if (!state.canChangeScene || scene.exchanges.lastOrNull()?.let { it.move != null && it.reply != null } != true) return
+        val gen = storyGen
         afterSeq = scene.seq
         mutable.update { it.copy(sending = true, problem = null) }
         viewModelScope.launch {
             try {
                 val accepted = link.redo(scene.storyID, RedoRequest(after = scene.headEntryID,
                     direction = direction?.trim()?.takeIf { it.isNotEmpty() }, remember = remember, model = model))
+                if (!isSameStory(scene.storyID, gen)) return@launch
                 pendingMoveID = accepted.moveEntryID
                 val current = mutable.value.scene
-                val finished = current != null && current.seq > scene.seq && current.headEntryID != accepted.moveEntryID && current.turn.kind == TurnStateKind.Idle
+                val finished = current != null && (current.turn.kind == TurnStateKind.Failed ||
+                    (current.seq > scene.seq && current.headEntryID != accepted.moveEntryID && current.turn.kind == TurnStateKind.Idle))
                 mutable.update { it.copy(waiting = !finished) }
             } catch (e: CancellationException) { throw e
             } catch (e: Exception) {
-                showProblem(e)
-                if (e !is LinkFailure || !e.versionMismatch) {
-                    try { val fresh = link.scene(scene.storyID); mutable.update { it.copy(scene = visibleScene(fresh)) } }
-                    catch (cancelled: CancellationException) { throw cancelled }
-                    catch (_: Exception) { }
+                if (isSameStory(scene.storyID, gen)) {
+                    showProblem(e)
+                    reloadSceneOnFailure(scene.storyID, gen, e)
                 }
             } finally { mutable.update { it.copy(sending = false) } }
         }
@@ -924,21 +1055,19 @@ class FantasiaModel(private val link: FantasiaLink, private val previouslyStore:
         val state = mutable.value
         val scene = state.scene ?: return
         if (!state.canChangeScene) return
+        val gen = storyGen
         mutable.update { it.copy(sending = true, problem = null) }
         viewModelScope.launch {
             try {
                 command(scene)
                 // Keep the active SSE stream alive instead of tearing it down and reconnecting; refresh snapshot in place.
                 val fresh = link.scene(scene.storyID)
-                mutable.update { it.copy(scene = visibleScene(fresh)) }
+                if (isSameStory(scene.storyID, gen)) mutable.update { it.copy(scene = visibleScene(fresh)) }
             } catch (e: CancellationException) { throw e
             } catch (e: Exception) {
-                showProblem(e)
-                if (e !is LinkFailure || !e.versionMismatch) {
-                    // Reload before another command, preserving the reason for the refusal.
-                    try { val fresh = link.scene(scene.storyID); mutable.update { it.copy(scene = visibleScene(fresh)) } }
-                    catch (cancelled: CancellationException) { throw cancelled }
-                    catch (_: Exception) { }
+                if (isSameStory(scene.storyID, gen)) {
+                    showProblem(e)
+                    reloadSceneOnFailure(scene.storyID, gen, e)
                 }
             } finally { mutable.update { it.copy(sending = false) } }
         }

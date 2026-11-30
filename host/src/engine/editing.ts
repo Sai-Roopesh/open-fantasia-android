@@ -1,5 +1,6 @@
 import { LinkError } from "../errors.js";
 import type { Mac } from "../mac.js";
+import { Drafts } from "../store/drafts.js";
 import { EDIT_KINDS, type Entry, type Payload } from "../story/entries.js";
 import type { StoryPath } from "../store/tree.js";
 
@@ -70,11 +71,18 @@ export function editInPlace(mac: Mac, path: StoryPath, entry: Entry, words: stri
       return written;
     };
     if (entry.payload.kind === "move") {
-      // Preserve any Story edits or Writers' Room briefs committed after the old Move by placing them right before the
-      // edited Move, so they survive the rewrite (and any later Discard) while the old Reply/draft leaves the Path.
+      // Preserve any Story edits, Writers' Room briefs, or same-Scene Focus/Linger toggles committed after the old Move
+      // by placing them right before the edited Move, and clean up orphaned reply drafts from dropped beat_notes.
+      const drafts = new Drafts(mac.db);
       let parentId = entry.parentId;
+      let crossedScene = false;
       for (const original of tail) {
-        if (EDIT_KINDS.has(original.payload.kind)) parentId = copy(original, parentId, original.payload).id;
+        const kind = original.payload.kind;
+        if (kind === "beat_note") drafts.delete(original.id);
+        if (kind === "scene_opened") crossedScene = true;
+        if (EDIT_KINDS.has(kind) || (!crossedScene && (kind === "focus_set" || kind === "linger_set"))) {
+          parentId = copy(original, parentId, original.payload).id;
+        }
       }
       const head = copy(entry, parentId, reading(entry, words));
       if (!mac.tree.moveHead(path.id, path.headEntryId, head.id)) throw new LinkError("stale_head", "The Story has moved on since you last looked. Nothing was changed.");

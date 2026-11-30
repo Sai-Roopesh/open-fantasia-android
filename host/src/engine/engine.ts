@@ -28,6 +28,7 @@ import { appendDirectorMessage, commitDirectorSession, createDirectorSession, di
 import type { StoryPath } from "../store/tree.js";
 import { EDIT_KINDS, SCENE_END_KINDS, type Entry, type EntryKind, type OutlineSet, type Payload, type WorldMoved } from "../story/entries.js";
 import type { Beside } from "../story/beside.js";
+import { apply } from "../story/reducer.js";
 import type { ModelChoice, Person, SceneEndStep, State } from "../story/state.js";
 import { entryEvent } from "./events.js";
 import { sceneEntries } from "../store/scene-entries.js";
@@ -146,8 +147,12 @@ export class Engine {
   private readonly turned = new Map<string, { head: string; ask: OutlineAsk; lookups: string[] }>();
   /** Once `resumeAll` runs (live server), fresh Paths without an Outline automatically run the Director at the start. */
   private autoPrepare = false;
-  /** Serializes concurrent Writers' Room chat/propose calls per Story without blocking ordinary Story reads. */
+  /** Serializes concurrent Writers' Room chat/propose/commit calls per Story without blocking ordinary Story reads. */
   private readonly directorChats = new Set<string>();
+  /** Blocks concurrent Path mutations while a Day View Writers' Room commit runs Outline + Stretch generation. */
+  private readonly directorCommitting = new Set<string>();
+  /** Last head written by this Engine per watched Story, so `watchStore` only reacts to external CLI writes. */
+  private readonly serverHeads = new Map<string, string>();
   private readonly bus = new EventEmitter();
   private readonly drafts: Drafts;
 
@@ -348,28 +353,31 @@ export class Engine {
     const path = this.path(storyId);
     this.directorChats.add(storyId);
     try {
-      let session = fresh ? null : openDirectorSession(this.mac, storyId, path.id);
-      if (!session) {
+      const existing = fresh ? null : openDirectorSession(this.mac, storyId, path.id);
+      const anchorEntryId = existing?.anchorEntryId ?? path.headEntryId;
+      const standingSnapshot = existing?.standingSnapshot ?? (() => {
         const { state, entries } = sceneEntries(this.mac, path.headEntryId);
         const beside = besideOf(this.mac, storyId, path.headEntryId);
-        const snapshot = directorStandingSnapshot(state, beside, entries);
-        session = createDirectorSession(this.mac, storyId, path.id, path.headEntryId, snapshot);
-      }
-      const anchorState = this.mac.states.at(session.anchorEntryId);
-      const history = directorMessages(this.mac, session.id).map(msg => ({ role: msg.role, text: msg.text }));
+        return directorStandingSnapshot(state, beside, entries);
+      })();
+      const anchorState = this.mac.states.at(anchorEntryId);
+      const history = existing ? directorMessages(this.mac, existing.id).map(msg => ({ role: msg.role, text: msg.text })) : [];
       const reply = await chatWithDirector(
         this.models,
         this.choices("director"),
         anchorState,
-        session.standingSnapshot,
+        standingSnapshot,
         [...history, { role: "user", text: words }],
-        session.anchorEntryId,
+        anchorEntryId,
         storyId,
         traceId,
         new AbortController().signal
       );
-      appendDirectorMessage(this.mac, session.id, "user", words);
-      appendDirectorMessage(this.mac, session.id, "assistant", reply.text, reply.callId);
+      this.mac.db.transaction(() => {
+        const session = existing ?? createDirectorSession(this.mac, storyId, path.id, anchorEntryId, standingSnapshot);
+        appendDirectorMessage(this.mac, session.id, "user", words);
+        appendDirectorMessage(this.mac, session.id, "assistant", reply.text, reply.callId);
+      })();
       return this.directorChatView(storyId, traceId);
     } finally {
       this.directorChats.delete(storyId);
@@ -432,11 +440,11 @@ export class Engine {
     const state = this.mac.states.at(path.headEntryId);
     const sceneOpen = Boolean(state.scene && !state.scene.closed);
     const cleanThisScene = request.this_scene?.trim() || null;
-    const scope = sceneOpen && request.scope === "this_scene_and_future" && cleanThisScene ? "this_scene_and_future" : "future";
+    const scope: "this_scene_and_future" | "future" = sceneOpen && request.scope === "this_scene_and_future" && cleanThisScene ? "this_scene_and_future" : "future";
     const thisScene = scope === "this_scene_and_future" ? cleanThisScene : null;
 
-    const briefEntry = this.write(storyId, path, {
-      kind: "director_brief",
+    const briefPayload = {
+      kind: "director_brief" as const,
       summary,
       keepInMind,
       thisScene,
@@ -445,57 +453,68 @@ export class Engine {
       sessionId: session.id,
       callId: null,
       model: null
-    });
-    commitDirectorSession(this.mac, session.id, briefEntry.id);
-    if (hasWaitingMove) {
-      const failure = this.failures.get(storyId);
-      if (failure) this.failures.set(storyId, { ...failure, headId: briefEntry.id });
-    }
-
-    let headId = briefEntry.id;
+    };
     const atDayView = Boolean(!hasWaitingMove && state.scene?.closed && state.scene.ended.includes("weaver"));
-    if (atDayView) {
-      this.directorChats.add(storyId);
-      try {
-        const signal = new AbortController().signal;
-        const afterBrief = this.mac.states.at(headId);
-        const beside = besideOf(this.mac, storyId, headId);
-        const ask: OutlineAsk = {
-          why: "steered",
-          reason: `The player agreed on a new direction in the Writers' Room: ${summary} Re-plan the current Act deeply so it follows their direction.`
-        };
-        const deep = await writeOutline(this.models, this.choices("director"), afterBrief, beside, ask, { storyId, head: headId }, traceId, signal);
-        const outlinePayload = outlineSet(deep, ask, true);
-        const outlineEntry = this.mac.tree.append(storyId, headId, outlinePayload);
-        if (!this.mac.tree.moveHead(path.id, headId, outlineEntry.id)) throw new LinkError("stale_head", "The Story moved on while updating the Outline.");
-        if (deep.value.answered.length) answerNotes(this.mac, storyId, this.mac.states.at(outlineEntry.id).outline?.version ?? 0, outlineEntry.id);
-        this.models.attach(outlinePayload.callId, outlineEntry.id);
-        headId = outlineEntry.id;
-
-        const afterOutline = this.mac.states.at(headId);
-        const planReason = `The Outline was updated from the Writers' Room: ${summary}`;
-        const planned = await writePlan(this.models, this.choices("director"), afterOutline, beside, planReason, { storyId, head: headId }, traceId, signal);
-        const planPayload = {
-          kind: "director_plan" as const,
-          ...planned.value,
-          reason: planReason,
-          afterScene: afterOutline.scene?.number ?? 0,
-          dropped: planned.dropped,
-          callId: planned.callId,
-          model: planned.model
-        };
-        const planEntry = this.mac.tree.append(storyId, headId, planPayload);
-        if (!this.mac.tree.moveHead(path.id, headId, planEntry.id)) throw new LinkError("stale_head", "The Story moved on while updating the Stretch.");
-        this.models.attach(planned.callId, planEntry.id);
-        headId = planEntry.id;
-        const seq = this.newestSeq(storyId);
-        this.emit(storyId, { id: String(seq), event: { kind: "path_changed", seq } });
-      } finally {
-        this.directorChats.delete(storyId);
+    if (!atDayView) {
+      const briefEntry = this.write(storyId, path, briefPayload);
+      commitDirectorSession(this.mac, session.id, briefEntry.id);
+      if (hasWaitingMove) {
+        const failure = this.failures.get(storyId);
+        if (failure) this.failures.set(storyId, { ...failure, headId: briefEntry.id });
       }
+      return { head_entry_id: briefEntry.id, trace_id: traceId };
     }
 
-    return { head_entry_id: headId, trace_id: traceId };
+    // At Day View: project the brief in memory and generate the revised Outline + Stretch BEFORE mutating the Path or
+    // marking the session committed, while blocking concurrent Path mutations so nothing races or commits partially.
+    this.directorChats.add(storyId);
+    this.directorCommitting.add(storyId);
+    try {
+      const signal = new AbortController().signal;
+      const syntheticBrief: Entry = { id: "pending-brief", storyId, parentId: path.headEntryId, seq: 0, createdAt: new Date().toISOString(), payload: briefPayload };
+      const afterBrief = apply(state, syntheticBrief);
+      const beside = besideOf(this.mac, storyId, path.headEntryId);
+      const ask: OutlineAsk = {
+        why: "steered",
+        reason: `The player agreed on a new direction in the Writers' Room: ${summary} Re-plan the current Act deeply so it follows their direction.`
+      };
+      const deep = await writeOutline(this.models, this.choices("director"), afterBrief, beside, ask, { storyId, head: path.headEntryId }, traceId, signal);
+      const outlinePayload = outlineSet(deep, ask, true);
+      const syntheticOutline: Entry = { id: "pending-outline", storyId, parentId: syntheticBrief.id, seq: 0, createdAt: new Date().toISOString(), payload: outlinePayload };
+      const afterOutline = apply(afterBrief, syntheticOutline);
+      const planReason = `The Outline was updated from the Writers' Room: ${summary}`;
+      const planned = await writePlan(this.models, this.choices("director"), afterOutline, beside, planReason, { storyId, head: path.headEntryId }, traceId, signal);
+      const planPayload = {
+        kind: "director_plan" as const,
+        ...planned.value,
+        reason: planReason,
+        afterScene: afterOutline.scene?.number ?? 0,
+        dropped: planned.dropped,
+        callId: planned.callId,
+        model: planned.model
+      };
+
+      const { outlineEntry, planEntry } = this.mac.db.transaction(() => {
+        const briefEntry = this.mac.tree.append(storyId, path.headEntryId, briefPayload);
+        const outlineEntry = this.mac.tree.append(storyId, briefEntry.id, outlinePayload);
+        const planEntry = this.mac.tree.append(storyId, outlineEntry.id, planPayload);
+        if (!this.mac.tree.moveHead(path.id, path.headEntryId, planEntry.id)) {
+          throw new LinkError("stale_head", "The Story moved on while applying the Writers' Room plan.");
+        }
+        commitDirectorSession(this.mac, session.id, briefEntry.id);
+        return { outlineEntry, planEntry };
+      })();
+      if (deep.value.answered.length) answerNotes(this.mac, storyId, this.mac.states.at(outlineEntry.id).outline?.version ?? 0, outlineEntry.id);
+      this.models.attach(outlinePayload.callId, outlineEntry.id);
+      this.models.attach(planned.callId, planEntry.id);
+      this.serverHeads.set(storyId, planEntry.id);
+      const seq = this.newestSeq(storyId);
+      this.emit(storyId, { id: String(seq), event: { kind: "path_changed", seq } });
+      return { head_entry_id: planEntry.id, trace_id: traceId };
+    } finally {
+      this.directorCommitting.delete(storyId);
+      this.directorChats.delete(storyId);
+    }
   }
 
   /** Discards an open Writers' Room conversation without writing anything to the Story Path. */
@@ -533,7 +552,7 @@ export class Engine {
   /** Rewind the Path the player is on to a Reply, setting what came after aside as a Path of its own (openspec paths). */
   rewind(storyId: string, to: string, after: string, traceId: string): Accepted {
     rewind(this.mac, this.pathHead(storyId, after), to);
-    return this.pathChanged(storyId, to, traceId);
+    return this.pathChanged(storyId, this.path(storyId).headEntryId, traceId);
   }
 
   /** Puts the player on [pathId] at its latest moment (openspec paths: Returning by the Paths screen). */
@@ -766,6 +785,7 @@ export class Engine {
       if (!this.mac.tree.moveHead(path.id, head.id, written.id)) throw new LinkError("stale_head", "The Story has moved on since you last looked.");
       return written;
     })();
+    this.serverHeads.set(storyId, redo.id);
     this.publish(storyId, redo);
     this.startTurn(storyId, path.id, move, traceId);
     return { move_entry_id: move.id, trace_id: traceId };
@@ -776,11 +796,14 @@ export class Engine {
    * walked out of a Scene into the one the Reply opens, that Scene's end stays: it does not turn on the Reply.
    */
   private redoneFrom(reply: Entry, move: Entry): Entry {
-    const note = reply.parentId ? this.mac.tree.entry(reply.parentId) : null;
+    let note = reply.parentId ? this.mac.tree.entry(reply.parentId) : null;
+    while (note && EDIT_KINDS.has(note.payload.kind) && note.parentId) {
+      note = this.mac.tree.entry(note.parentId);
+    }
     let from = note?.payload.kind === "beat_note" && note.parentId ? this.mac.tree.entry(note.parentId) : null;
-    // Back past an earlier Redo of it (with the Focus and Linger it set again), and the Scene the Move walked into.
+    // Back past an earlier Redo of it (with the Focus, Linger, or Story edits it carried), and the Scene the Move walked into.
     while (from && from.id !== move.id && from.parentId
-      && (["redo", "focus_set", "linger_set"].includes(from.payload.kind) || (from.payload.kind === "scene_opened" && from.payload.startsAt === move.id))) {
+      && (["redo", "focus_set", "linger_set"].includes(from.payload.kind) || EDIT_KINDS.has(from.payload.kind) || (from.payload.kind === "scene_opened" && from.payload.startsAt === move.id))) {
       from = this.mac.tree.entry(from.parentId);
     }
     return from ?? move;
@@ -820,56 +843,80 @@ export class Engine {
     if (this.stopped.has(storyId)) return;
     let said: SceneEndStep | null | undefined;
     // The World moves on side by side with the Director when no new Stretch or deep re-plan is due. If the Director
-    // ends up writing a new Stretch OR revising the Outline, the speculative weave is discarded so the Weaver never
-    // commits against a stale Outline or Stretch.
-    let weaving: { traceId: string; plan: number; outline: number; result: Promise<{ payload: Payload; answered: boolean }> } | null = null;
-    for (;;) {
-      const path = this.mac.tree.path(run.pathId);
-      if (!path) return;
-      const isCurrent = this.mac.tree.currentPath(storyId)?.id === run.pathId;
-      const state = this.mac.states.at(path.headEntryId);
-      const step = owedStep(state);
-      run.step = step;
-      run.preparing = step !== null && !state.scene?.closed;
-      if (step === "director" && !weaving && state.scene?.closed && !state.scene.ended.includes("weaver") && directionDue(state) === null) {
-        const due = outlineDue(state, besideOf(this.mac, storyId, path.headEntryId));
-        if (due?.depth !== "deep") {
-          const traceId = `weaver-${randomUUID().slice(0, 8)}`;
-          weaving = { traceId, plan: state.plan?.number ?? 0, outline: state.outline?.version ?? 0, result: this.sceneEndStep(storyId, path.headEntryId, state, "weaver", traceId, run) };
-          weaving.result.catch(() => {});
+    // ends up writing a new Stretch OR revising the Outline, the speculative weave is discarded and aborted so the
+    // Weaver never commits against a stale Outline or Stretch.
+    let weaving: { traceId: string; plan: number; outline: number; abort: AbortController; result: Promise<{ payload: Payload; answered: boolean }> } | null = null;
+    const cancelWeaving = () => {
+      if (!weaving) return;
+      weaving.abort.abort();
+      weaving = null;
+    };
+    try {
+      for (;;) {
+        const path = this.mac.tree.path(run.pathId);
+        if (!path) return;
+        const isCurrent = this.mac.tree.currentPath(storyId)?.id === run.pathId;
+        const state = this.mac.states.at(path.headEntryId);
+        const step = owedStep(state);
+        run.step = step;
+        run.preparing = step !== null && !state.scene?.closed;
+        if (step === "director" && !weaving && state.scene?.closed && !state.scene.ended.includes("weaver") && directionDue(state) === null) {
+          const due = outlineDue(state, besideOf(this.mac, storyId, path.headEntryId));
+          if (due?.depth !== "deep") {
+            const traceId = `weaver-${randomUUID().slice(0, 8)}`;
+            const abort = new AbortController();
+            weaving = { traceId, plan: state.plan?.number ?? 0, outline: state.outline?.version ?? 0, abort, result: this.sceneEndStep(storyId, path.headEntryId, state, "weaver", traceId, run, abort.signal) };
+            weaving.result.catch(() => {});
+          }
         }
-      }
-      // The Act being rethought stays on the line through the Director's step, until the World moves on.
-      if (step !== "director") run.rethinking = null;
-      // The Director's step may write the Outline and then the Stretch: the line says it once.
-      if (isCurrent && step !== said) this.sayStep(storyId, step);
-      said = step;
-      if (!step) return isCurrent ? this.goOnFromLeaving(storyId) : undefined;
-      const woven = step === "weaver" && weaving?.plan === (state.plan?.number ?? 0) && weaving?.outline === (state.outline?.version ?? 0) ? weaving : null;
-      const traceId = woven?.traceId ?? `${step}-${randomUUID().slice(0, 8)}`;
-      try {
-        const { payload, answered } = await (woven?.result ?? this.sceneEndStep(storyId, path.headEntryId, state, step, traceId, run));
-        const entry = this.mac.tree.append(storyId, path.headEntryId, payload);
-        if (!this.mac.tree.moveHead(path.id, path.headEntryId, entry.id)) return;
-        // The steering notes the Outline follows are answered by it, scoped to this Path's outline entry.
-        if (answered) answerNotes(this.mac, storyId, this.mac.states.at(entry.id).outline?.version ?? 0, entry.id);
-        if ("callId" in payload && payload.callId) this.models.attach(payload.callId, entry.id);
-        if (this.mac.tree.currentPath(storyId)?.id === run.pathId) this.publish(storyId, entry);
-      } catch (error) {
-        run.rethinking = null;
-        const reason = error instanceof Error ? error.message : String(error);
-        // The first Outline, written while a Scene is still open, stops nothing: log why it failed so it is visible,
-        // and let the Director try again at that Scene's end, where a step that fails stops with Retry.
-        if (run.preparing) {
-          console.warn(`[open-fantasia] Initial Outline preparation failed for story ${storyId} on path ${run.pathId}: ${reason}`);
-          if (this.mac.tree.currentPath(storyId)?.id === run.pathId) this.sayStep(storyId, null);
+        // The Act being rethought stays on the line through the Director's step, until the World moves on.
+        if (step !== "director") run.rethinking = null;
+        // The Director's step may write the Outline and then the Stretch: the line says it once.
+        if (isCurrent && step !== said) this.sayStep(storyId, step);
+        said = step;
+        if (!step) return isCurrent ? this.goOnFromLeaving(storyId) : undefined;
+        let woven: typeof weaving = null;
+        if (step === "weaver" && weaving) {
+          if (weaving.plan === (state.plan?.number ?? 0) && weaving.outline === (state.outline?.version ?? 0)) {
+            woven = weaving;
+            weaving = null;
+          } else {
+            cancelWeaving();
+          }
+        }
+        const traceId = woven?.traceId ?? `${step}-${randomUUID().slice(0, 8)}`;
+        try {
+          const { payload, answered } = await (woven?.result ?? this.sceneEndStep(storyId, path.headEntryId, state, step, traceId, run));
+          const entry = this.mac.tree.append(storyId, path.headEntryId, payload);
+          if (!this.mac.tree.moveHead(path.id, path.headEntryId, entry.id)) return;
+          // The steering notes the Outline follows are answered by it, scoped to this Path's outline entry.
+          if (answered) answerNotes(this.mac, storyId, this.mac.states.at(entry.id).outline?.version ?? 0, entry.id);
+          if ("callId" in payload && payload.callId) this.models.attach(payload.callId, entry.id);
+          if (this.mac.tree.currentPath(storyId)?.id === run.pathId) {
+            this.serverHeads.set(storyId, entry.id);
+            this.publish(storyId, entry);
+          }
+        } catch (error) {
+          run.rethinking = null;
+          const reason = error instanceof Error ? error.message : String(error);
+          const stillCurrent = this.mac.tree.currentPath(storyId)?.id === run.pathId;
+          // The first Outline, written while a Scene is still open, stops nothing: log why it failed so it is visible,
+          // and let the Director try again at that Scene's end, where a step that fails stops with Retry.
+          if (run.preparing) {
+            console.warn(`[open-fantasia] Initial Outline preparation failed for story ${storyId} on path ${run.pathId}: ${reason}`);
+            if (stillCurrent) this.sayStep(storyId, null);
+            return;
+          }
+          if (stillCurrent) {
+            const at = this.newestSeq(storyId);
+            this.stopped.set(storyId, { step, reason, traceId, seq: at });
+            this.emit(storyId, this.sceneEndFailed(storyId));
+          }
           return;
         }
-        const at = this.newestSeq(storyId);
-        this.stopped.set(storyId, { step, reason, traceId, seq: at });
-        if (this.mac.tree.currentPath(storyId)?.id === run.pathId) this.emit(storyId, this.sceneEndFailed(storyId));
-        return;
       }
+    } finally {
+      cancelWeaving();
     }
   }
 
@@ -883,10 +930,9 @@ export class Engine {
    * One step of a Scene's end: its agent's call, and the entry it writes; for the Director's Outline, whether it
    * answers the player's steering notes.
    */
-  private async sceneEndStep(storyId: string, head: string, state: State, step: SceneEndStep, traceId: string, run: SceneEndRun): Promise<{ payload: Payload; answered: boolean }> {
+  private async sceneEndStep(storyId: string, head: string, state: State, step: SceneEndStep, traceId: string, run: SceneEndRun, signal: AbortSignal = new AbortController().signal): Promise<{ payload: Payload; answered: boolean }> {
     const scene = state.scene;
     if (!scene) throw new Error("No Scene has ended");
-    const signal = new AbortController().signal;
     const once = this.onceStep.get(storyId);
     if (once?.step === step) this.onceStep.delete(storyId);
     const choices = (job: Job) => (once?.step === step ? [once.model] : this.choices(job));
@@ -942,12 +988,12 @@ export class Engine {
       if (!focused.value.turned) return { payload: outlineSet(focused, ask, planFollowsAt(state, focused.value.outline)), answered: focused.value.answered };
       ask = turnedAsk(state, focused.value.turned);
       looked = focused.lookups;
-      this.turned.set(storyId, { head, ask, lookups: looked });
+      if (this.mac.tree.currentPath(storyId)?.id === run.pathId) this.turned.set(storyId, { head, ask, lookups: looked });
     }
     run.rethinking = rethinkingOf(state, ask);
-    if (run.rethinking) this.sayStep(storyId, "director", ".rethinking");
+    if (run.rethinking && this.mac.tree.currentPath(storyId)?.id === run.pathId) this.sayStep(storyId, "director", ".rethinking");
     const deep = await writeOutline(this.models, choices, state, beside, ask, story, traceId, signal);
-    this.turned.delete(storyId);
+    if (this.turned.get(storyId)?.head === head) this.turned.delete(storyId);
     const outline = { ...deep.value.outline, lookedUp: lookedUpBoth(deep.value.outline.lookedUp, deep.lookups, looked) };
     return { payload: outlineSet({ ...deep, value: { ...deep.value, outline } }, ask, planFollowsAt(state, outline)), answered: deep.value.answered };
   }
@@ -1104,7 +1150,6 @@ export class Engine {
   watchStore(everyMs = 1000): () => void {
     const version = () => this.mac.db.pragma("data_version", { simple: true }) as number;
     let seen = version();
-    const heads = new Map<string, string>();
     const look = () => {
       const now = version();
       const written = now !== seen;
@@ -1114,8 +1159,8 @@ export class Engine {
       for (const storyId of this.bus.eventNames().filter((name): name is string => typeof name === "string" && this.bus.listenerCount(name) > 0)) {
         const head = this.mac.tree.currentPath(storyId)?.headEntryId;
         if (!head) continue;
-        const before = heads.get(storyId);
-        heads.set(storyId, head);
+        const before = this.serverHeads.get(storyId);
+        this.serverHeads.set(storyId, head);
         if (written && before !== undefined && before !== head) {
           const seq = this.newestSeq(storyId);
           this.emit(storyId, { id: String(seq), event: { kind: "path_changed", seq } });
@@ -1127,6 +1172,10 @@ export class Engine {
   }
 
   subscribe(storyId: string, listener: (event: OutgoingEvent) => void): () => void {
+    if (!this.serverHeads.has(storyId)) {
+      const head = this.mac.tree.currentPath(storyId)?.headEntryId;
+      if (head) this.serverHeads.set(storyId, head);
+    }
     this.bus.on(storyId, listener);
     return () => this.bus.off(storyId, listener);
   }
@@ -1278,9 +1327,10 @@ export class Engine {
     return path;
   }
 
-  /** Refuses with the reason while a Reply is being written or a Scene's end runs (openspec paths). */
+  /** Refuses with the reason while a Reply is being written, a Scene's end runs, or a Writers' Room plan is applying (openspec paths). */
   private notWriting(storyId: string): void {
     if (this.turns.has(storyId)) throw new LinkError("busy", "A Reply is still being written. Wait until it is done.");
+    if (this.directorCommitting.has(storyId)) throw new LinkError("busy", "The Writers' Room plan is still being applied. Wait until it is ready.");
     const run = this.sceneEnds.get(storyId);
     if (run?.preparing) throw new LinkError("busy", "The Story is being prepared: the Director is writing its Outline. Wait until it is ready.");
     if (run) throw new LinkError("busy", "The Scene's end is still being worked out. Wait until the Day View is ready.");
@@ -1305,6 +1355,7 @@ export class Engine {
     this.failures.delete(storyId);
     this.turned.delete(storyId);
     this.onceStep.delete(storyId);
+    this.serverHeads.set(storyId, head);
     const seq = this.newestSeq(storyId);
     this.emit(storyId, { id: String(seq), event: { kind: "path_changed", seq } });
     this.resume(storyId, this.autoPrepare);
@@ -1350,6 +1401,7 @@ export class Engine {
   private write(storyId: string, path: StoryPath, payload: Entry["payload"]): Entry {
     const entry = this.mac.tree.append(storyId, path.headEntryId, payload);
     if (!this.mac.tree.moveHead(path.id, path.headEntryId, entry.id)) throw new LinkError("stale_head", "The Story has moved on since you last looked.");
+    this.serverHeads.set(storyId, entry.id);
     this.publish(storyId, entry);
     return entry;
   }
@@ -1395,12 +1447,20 @@ export class Engine {
       await this.actorStep(turn, head, this.lastTurnEntry(head));
     } catch (error) {
       let stoppedAt = this.mac.tree.entry(this.mac.tree.path(turn.pathId)?.headEntryId ?? "") ?? turn.move;
+      let rewoundSceneOpened = false;
       if (turn.cancelled) {
-        stoppedAt = this.rewindOrphanedTurnHead(turn, stoppedAt);
+        const rewound = this.rewindOrphanedTurnHead(turn, stoppedAt);
+        stoppedAt = rewound.target;
+        rewoundSceneOpened = rewound.rewoundSceneOpened;
       }
       const reason = turn.cancelled ? "Stopped." : `${TURN_FAILED[turn.step]}: ${error instanceof Error ? error.message : String(error)}`;
       this.failures.set(turn.storyId, { headId: stoppedAt.id, reason, traceId: turn.traceId, job: turn.step });
       this.turns.delete(turn.storyId);
+      if (rewoundSceneOpened) {
+        const seq = this.newestSeq(turn.storyId);
+        this.serverHeads.set(turn.storyId, stoppedAt.id);
+        this.emit(turn.storyId, { id: String(seq), event: { kind: "path_changed", seq } });
+      }
       this.emit(turn.storyId, this.failed(stoppedAt, reason, turn.traceId));
     }
   }
@@ -1410,14 +1470,15 @@ export class Engine {
    * draft) and any uncommitted reply-less `scene_opened(startsAt === turn.move.id)` so the Path head sits cleanly on
    * the unanswered Move / Redo / Gap boundary (docs/adr/0028).
    */
-  private rewindOrphanedTurnHead(turn: Turn, current: Entry): Entry {
+  private rewindOrphanedTurnHead(turn: Turn, current: Entry): { target: Entry; rewoundSceneOpened: boolean } {
     let target = current;
+    let rewoundSceneOpened = false;
     const orphanNotes: string[] = [];
     while (target.id !== turn.move.id && target.parentId) {
       if (target.payload.kind === "beat_note") {
         orphanNotes.push(target.id);
       } else if (target.payload.kind === "scene_opened" && target.payload.startsAt === turn.move.id && target.payload.prose === null) {
-        // Uncommitted opening frame written alongside the cancelled beat_note.
+        rewoundSceneOpened = true;
       } else {
         break;
       }
@@ -1430,8 +1491,9 @@ export class Engine {
         for (const noteId of orphanNotes) this.drafts.delete(noteId);
         this.mac.tree.moveHead(turn.pathId, current.id, target.id);
       })();
+      this.serverHeads.set(turn.storyId, target.id);
     }
-    return target;
+    return { target, rewoundSceneOpened };
   }
 
   /** A choice later than now leaves a Gap: the World moves on over it before the Writer plans the Scene. */
@@ -1446,6 +1508,7 @@ export class Engine {
       : await writeWeave(this.models, this.turnChoices(turn, "weaver"), { ...ask, beside: besideOf(this.mac, turn.storyId, head.id) }, turn.storyId, turn.traceId, turn.abort.signal);
     const entry = this.mac.tree.append(turn.storyId, head.id, { kind: "world_moved", scene: state.scene.number, gap: true, from: ask.from, until: ask.until, ...record.value, dropped: record.dropped, callId: record.callId, model: record.model });
     if (!this.mac.tree.moveHead(turn.pathId, head.id, entry.id)) throw new Error("The Path moved while the World moved on");
+    this.serverHeads.set(turn.storyId, entry.id);
     if (record.callId) this.models.attach(record.callId, entry.id);
     this.publish(turn.storyId, entry);
     return entry;
@@ -1470,6 +1533,7 @@ export class Engine {
       bonds: value.bonds, engagements: value.engagements, changed: value.changed, truth: value.truth, dropped, callId, model
     });
     if (!this.mac.tree.moveHead(turn.pathId, head.id, entry.id)) throw new Error("The Path moved while the Scene was recorded");
+    this.serverHeads.set(turn.storyId, entry.id);
     this.models.attach(callId, entry.id);
     return entry;
   }
@@ -1506,6 +1570,7 @@ export class Engine {
       this.drafts.save(note.id, { text: reply, callId, model, beside, rewrites: 0, beforeId: head.id });
       return { opened, note };
     })();
+    this.serverHeads.set(turn.storyId, written.note.id);
     // Exact Directions already live beside the Story; generation never invents a second, global instruction.
     this.models.attach(callId, written.note.id);
     if (written.opened) this.publish(turn.storyId, written.opened);
@@ -1591,6 +1656,7 @@ export class Engine {
     const breaks = edit.notes.length ? edit.notes.join("\n") : null;
     const kept = this.mac.tree.append(turn.storyId, head.id, { kind: "reply", text: edit.text, callId: reply.callId, model: reply.model, ...(breaks ? { note: breaks } : {}) });
     if (!this.mac.tree.moveHead(turn.pathId, head.id, kept.id)) throw new Error("The Path moved while its Reply was being written");
+    this.serverHeads.set(turn.storyId, kept.id);
     this.models.attach(reply.callId, kept.id);
     if (reply.rephraseCallId) this.models.attach(reply.rephraseCallId, kept.id);
     if (edit.callId) this.models.attach(edit.callId, kept.id);

@@ -103,10 +103,20 @@ export function addMinutes(at: string, minutes: number): string {
 
 /** A calendar date "YYYY-MM-DD" as midnight UTC, or null when it is not one. */
 function dateAt(date: string): Date | null {
-  const match = DATE.exec(date.trim());
+  const trimmed = date.trim();
+  const match = DATE.exec(trimmed);
   if (!match) return null;
-  const at = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])));
-  return at.toISOString().slice(0, 10) === date.trim() ? at : null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  if (year < 1 || year > 9999 || month < 1 || month > 12 || day < 1 || day > 31) return null;
+  const at = new Date(Date.UTC(year, month - 1, day));
+  if (Number.isNaN(at.getTime())) return null;
+  try {
+    return at.toISOString().slice(0, 10) === trimmed ? at : null;
+  } catch {
+    return null;
+  }
 }
 
 /** Whether [date] is a real calendar date, "YYYY-MM-DD". */

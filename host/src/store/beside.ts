@@ -60,7 +60,7 @@ CREATE INDEX IF NOT EXISTS note_answers_story ON note_answers(story_id);
 
 CREATE TABLE IF NOT EXISTS direction_edits (
   id INTEGER PRIMARY KEY,
-  note_id TEXT NOT NULL,
+  note_id TEXT NOT NULL REFERENCES steering_notes(id) ON DELETE CASCADE,
   text TEXT NOT NULL,
   active INTEGER NOT NULL,
   edited_at TEXT NOT NULL

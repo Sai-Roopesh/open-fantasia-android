@@ -1,6 +1,6 @@
 import { LinkError } from "../errors.js";
 import type { Mac } from "../mac.js";
-import type { Entry } from "../story/entries.js";
+import { EDIT_KINDS, type Entry } from "../story/entries.js";
 import type { StoryPath } from "../store/tree.js";
 
 /**
@@ -15,9 +15,22 @@ import type { StoryPath } from "../store/tree.js";
  */
 export function replyOnPath(mac: Mac, path: StoryPath, entryId: string): Entry {
   const entries = mac.tree.pathTo(path.headEntryId);
-  const entry = entries.find(item => item.id === entryId);
+  const index = entries.findIndex(item => item.id === entryId);
+  const entry = index >= 0 ? entries[index] : undefined;
   if (entry?.payload.kind === "move") {
-    const before = entries.find(item => item.id === entry.parentId);
+    // Walk past any metadata/edit entries sitting between the preceding playable moment and this Move.
+    let beforeIndex = index - 1;
+    while (beforeIndex > 0) {
+      const candidate = entries[beforeIndex];
+      if (!candidate) break;
+      const kind = candidate.payload.kind;
+      if (EDIT_KINDS.has(kind) || kind === "focus_set" || kind === "linger_set") {
+        beforeIndex--;
+        continue;
+      }
+      break;
+    }
+    const before = beforeIndex >= 0 ? entries[beforeIndex] : undefined;
     if (before) return before;
   }
   const reply = entry && (

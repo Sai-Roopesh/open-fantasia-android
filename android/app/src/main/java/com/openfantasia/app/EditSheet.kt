@@ -3,7 +3,9 @@ package com.openfantasia.app
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -28,7 +30,8 @@ internal data class Editing(val entryID: String, val text: String, val isMove: B
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         shape = FantasiaShapes.sheet, containerColor = FantasiaSurface, contentColor = FantasiaText,
         scrimColor = FantasiaScrim, dragHandle = null, sheetGesturesEnabled = false) {
-        Column(Modifier.fillMaxWidth().testTag("edit-sheet").padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 24.dp),
+        Column(Modifier.fillMaxWidth().testTag("edit-sheet").verticalScroll(rememberScrollState()).imePadding()
+            .padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Spacer(Modifier.align(Alignment.CenterHorizontally).size(width = 36.dp, height = 4.dp).background(FantasiaStrongLine, FantasiaShapes.round))
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {

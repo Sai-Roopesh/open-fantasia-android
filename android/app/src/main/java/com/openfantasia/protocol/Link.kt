@@ -1943,6 +1943,13 @@ data class ModelsView (
 
     val jobs: List<JobModel>,
     val providers: List<ProviderModels>,
+
+    /**
+     * Whether the Rephraser rewrites every Reply into natural human speech.
+     */
+    @SerialName("rephrase_every_reply")
+    val rephraseEveryReply: Boolean? = null,
+
     val stories: List<StoryActor>,
 
     @SerialName("trace_id")

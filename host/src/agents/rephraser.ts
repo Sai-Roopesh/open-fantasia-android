@@ -85,9 +85,10 @@ export function fidelityProblems(ask: ComposerAsk, cleanDraft: string, rephrased
       problems.push(`Do not invent or bring in characters absent from <draft_reply> (${invented.join(", ")}). Only rewrite what is in <draft_reply>.`);
     }
     if (draftWords >= 30) {
-      const dropped = inDraft.filter(name => !inOut.has(name) && (inDraft.length >= 2 || !inScene.has(name)));
-      if (dropped.length > 0) {
-        problems.push(`The rewrite dropped character(s) present or named in <draft_reply> (${dropped.join(", ")}). Keep every character and beat from <draft_reply>.`);
+      const dropped = inDraft.filter(name => !inOut.has(name) && !inScene.has(name));
+      if (dropped.length > 0 || (inDraft.length >= 2 && inOut.size === 0)) {
+        const missing = dropped.length > 0 ? dropped : inDraft;
+        problems.push(`The rewrite dropped character(s) present or named in <draft_reply> (${missing.join(", ")}). Keep every character and beat from <draft_reply>.`);
       }
     }
   }
@@ -182,6 +183,7 @@ export async function rephraseReply(
 ): Promise<{ text: string; callId: string; model: ModelChoice }> {
   const cleanDraft = stripSceneState(draft);
   const call = rephraserCall(ask, cleanDraft, again);
+  const filter = onText ? proseStreamFilter(onText) : undefined;
   const { value, callId, model } = await runAgent<string>(models, choices, {
     system: call.system,
     prompt: call.prompt,
@@ -199,6 +201,7 @@ export async function rephraseReply(
     const problems = fidelityProblems(ask, cleanDraft, text);
     if (problems.length > 0) return { ok: false, problems };
     return { ok: true, value: text };
-  }, BUDGETS.rephraser, signal, undefined, onText ? proseStreamFilter(onText) : undefined);
+  }, BUDGETS.rephraser, signal, undefined, filter);
+  filter?.flush();
   return { text: value, callId, model };
 }

@@ -77,7 +77,7 @@ class MacConnection(
         read(action).also { kept.write(storyID, name, linkJson.encodeToString(it)) }
     } catch (e: IOException) {
         if (e is LinkFailure && e.reason != UNREACHABLE) throw e
-        kept.read(storyID, name)?.let { linkJson.decodeFromString<T>(it) } ?: throw e
+        kept.read(storyID, name)?.let { raw -> runCatching { linkJson.decodeFromString<T>(raw) }.getOrNull() } ?: throw e
     }
 
     override suspend fun stories(): StoryList = keptRead(null, "stories") { client ->
@@ -91,7 +91,10 @@ class MacConnection(
         try { return action(client)
         } catch (e: CancellationException) { throw e
         } catch (e: IOException) {
-            if (e !is LinkFailure) connected.value = false
+            if (e !is LinkFailure) {
+                connected.value = false
+                current = null
+            }
             // A Move may already have reached the Mac, so commands are never sent twice automatically.
             throw e
         }
@@ -110,6 +113,7 @@ class MacConnection(
     override suspend fun models(): ModelsView = read { it.models() }
     override suspend fun setJobModel(job: ModelJob, request: SetJobModelRequest): ModelsView = command { it.setJobModel(job, request) }
     override suspend fun setEditorEnabled(request: SetEditorEnabledRequest): ModelsView = command { it.setEditorEnabled(request) }
+    override suspend fun setRephraserEnabled(request: SetEditorEnabledRequest): ModelsView = command { it.setRephraserEnabled(request) }
     override suspend fun setActor(storyID: String, request: SetActorRequest): ModelsView = command { it.setActor(storyID, request) }
     override suspend fun paths(storyID: String): PathsView = read { it.paths(storyID) }
     override suspend fun tryAnotherWay(storyID: String, request: TryAnotherWayRequest): Accepted = command { it.tryAnotherWay(storyID, request) }

@@ -131,7 +131,7 @@ const YOU_DECIDING_VERBS = [
 ].join("|");
 
 /** Physical sensations landing on the player ("you feel the sting", "you feel her grip") are allowed by playersPart(). */
-const PHYSICAL_FEEL = /\byou\s+(?:barely\s+|just\s+|still\s+|only\s+)?feel\s+(?:(?:the|a|an|her|his|their|its|cold|warm|hot|sharp|hard|heavy|sudden|damp|cool|rough|soft)\s+){1,3}(?:sting|heat|cold|chill|burn|weight|pressure|wall|stone|floor|wood|jolt|impact|pulse|grip|hand|hands|fingers|palm|arm|shoulder|knee|elbow|breath|wind|rain|air|draft|warmth|blade|edge|bite|pull|shove|tug|slap|bruise|ache|thump|shiver|contact|touch|fabric|metal|glass|door|ledge)\b/gi;
+const PHYSICAL_FEEL = /\byou\s+(?:barely\s+|just\s+|still\s+|only\s+)?feel\s+(?:(?:the|a|an|her|his|their|its|cold|warm|hot|sharp|hard|heavy|sudden|damp|cool|rough|soft|faint|low)\s+){1,3}(?:sting|heat|cold|chill|burn|weight|pressure|wall|stone|floor|wood|jolt|impact|pulse|grip|hand|hands|fingers|palm|arm|shoulder|knee|elbow|breath|wind|rain|air|draft|warmth|blade|edge|bite|pull|shove|tug|slap|bruise|ache|thump|shiver|contact|touch|fabric|metal|glass|door|ledge|rush|surge|buzz|hum|shift|vibration|tremor|flush)\b/gi;
 
 const YOU_SUBJECT = new RegExp(`(?:^|[.!?\\n]\\s*|,\\s*(?:and|but|so)\\s+|;\\s*)you\\s+${OPT_ADVERB}(?:${YOU_DECIDING_VERBS})\\b[^.;\\n]{0,60}`, "i");
 const MAKES_YOU = new RegExp(`\\b(?:makes?|forces?)\\s+you\\s+(?:${AFTER_MAKES})\\b[^.;\\n]{0,40}`, "i");

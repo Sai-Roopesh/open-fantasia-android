@@ -259,7 +259,7 @@ export class AntigravityDirectRunner implements ModelRunner {
         method: "POST", signal, headers: { ...this.headers(token), Accept: "text/event-stream" }, body: JSON.stringify(body)
       });
       if ((response.status !== 503 && response.status !== 429) || attempt >= BUSY_WAITS.length) break;
-      await this.wait(BUSY_WAITS[attempt] ?? 0);
+      await waitWithSignal(this.wait, BUSY_WAITS[attempt] ?? 0, signal);
       if (signal.aborted) throw new Error("Antigravity: stopped");
     }
     if (!response.ok) throw await refusal("Antigravity", response);
@@ -279,6 +279,18 @@ export class AntigravityDirectRunner implements ModelRunner {
     if (blocked && !parts.some(part => part.text || part.functionCall)) throw new Error(`Antigravity stopped: ${blocked}`);
     return { parts: merged(parts), usage: usage as GeminiUsage | null };
   }
+}
+
+function waitWithSignal(wait: (ms: number) => Promise<void>, ms: number, signal: AbortSignal): Promise<void> {
+  if (signal.aborted || ms <= 0) return Promise.resolve();
+  return new Promise<void>(resolve => {
+    const done = () => {
+      signal.removeEventListener("abort", done);
+      resolve();
+    };
+    signal.addEventListener("abort", done, { once: true });
+    void wait(ms).then(done, done);
+  });
 }
 
 /** Streamed text arrives in pieces; consecutive pieces of the same kind are one part when the turn is sent back. */

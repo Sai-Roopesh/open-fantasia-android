@@ -45,8 +45,14 @@ export function apply(state: State | null, entry: Entry): State {
       return { ...state, scene: { ...inScene(state), focus: payload.on } };
     case "linger_set":
       return { ...state, scene: { ...inScene(state), linger: payload.on } };
-    case "reply":
-      return state.scene?.goes.length ? { ...state, scene: leave(state.scene) } : state;
+    case "reply": {
+      if (!state.scene) return state;
+      const afterLeave = state.scene.goes.length ? leave(state.scene) : state.scene;
+      if (!afterLeave.guidance) return afterLeave === state.scene ? state : { ...state, scene: afterLeave };
+      const nextScene = { ...afterLeave };
+      delete nextScene.guidance;
+      return { ...state, scene: nextScene };
+    }
     case "move": {
       const choice = payload.choice;
       if (!choice) return state;
@@ -83,7 +89,13 @@ export function apply(state: State | null, entry: Entry): State {
     case "director_brief": {
       const pendingBriefs = [...state.pendingBriefs, { id: entry.id, summary: payload.summary, keepInMind: payload.keepInMind, scene: payload.scene }];
       const scene = state.scene && !state.scene.closed && payload.scope === "this_scene_and_future" && payload.thisScene
-        ? { ...state.scene, guidance: { entryId: entry.id, text: payload.thisScene } }
+        ? {
+            ...state.scene,
+            guidance: {
+              entryId: entry.id,
+              text: state.scene.guidance ? `${state.scene.guidance.text}\n${payload.thisScene}` : payload.thisScene
+            }
+          }
         : state.scene;
       return { ...state, pendingBriefs, scene };
     }

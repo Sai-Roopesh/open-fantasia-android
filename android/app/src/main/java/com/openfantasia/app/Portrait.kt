@@ -54,7 +54,7 @@ data class PortraitSource(val url: String, val http: OkHttpClient)
 /** The letters a Portrait shows while it has none: the first of the first two words that start with a capital ("CG" for Crabbe and Goyle). */
 internal fun portraitLetters(name: String): String {
     val words = name.split(" ").filter { it.isNotBlank() }
-    val named = words.filter { it.first().isUpperCase() }.ifEmpty { words }
+    val named = words.filter { it.firstOrNull()?.isUpperCase() == true }.ifEmpty { words }
     return named.take(2).joinToString("") { it.take(1) }
 }
 
