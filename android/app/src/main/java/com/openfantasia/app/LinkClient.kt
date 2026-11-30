@@ -24,6 +24,13 @@ class LinkFailure(val reason: String, val traceID: String? = null, val versionMi
 
 class LinkClient(val address: HttpUrl, fingerprint: String, private val deviceToken: String?) {
     val http = CertificatePin(fingerprint).client()
+    /** Synchronous LLM endpoints (Writers' Room chat/propose/commit, cancel) can run well past OkHttp's 10s read timeout. */
+    internal val longHttp: OkHttpClient by lazy {
+        http.newBuilder()
+            .readTimeout(10, TimeUnit.MINUTES)
+            .writeTimeout(30, TimeUnit.SECONDS)
+            .build()
+    }
     internal val eventSources: EventSource.Factory by lazy {
         EventSources.createFactory(http.newBuilder().readTimeout(0, TimeUnit.MILLISECONDS).build())
     }
@@ -41,7 +48,7 @@ class LinkClient(val address: HttpUrl, fingerprint: String, private val deviceTo
     suspend fun retry(storyID: String, request: RetryRequest): TurnAccepted =
         command(listOf("stories", storyID, "retry"), commandJson.encodeToString(request))
     suspend fun cancelReply(storyID: String): Accepted =
-        command(listOf("stories", storyID, "cancel"), "{}")
+        command(listOf("stories", storyID, "cancel"), "{}", longRunning = true)
 
     // The Models screen (openspec outside-the-scene: One Models screen): settings of the Mac, put whole.
     suspend fun models(): ModelsView = command("models")
@@ -136,11 +143,11 @@ class LinkClient(val address: HttpUrl, fingerprint: String, private val deviceTo
     suspend fun directorChat(storyID: String): DirectorChatView =
         command(listOf("stories", storyID, "director-chat"))
     suspend fun sendDirectorMessage(storyID: String, request: DirectorChatMessageRequest): DirectorChatView =
-        command(listOf("stories", storyID, "director-chat", "message"), commandJson.encodeToString(request))
+        command(listOf("stories", storyID, "director-chat", "message"), commandJson.encodeToString(request), longRunning = true)
     suspend fun proposeDirectorBrief(storyID: String, request: DirectorChatSessionRequest): DirectorChatView =
-        command(listOf("stories", storyID, "director-chat", "propose"), commandJson.encodeToString(request))
+        command(listOf("stories", storyID, "director-chat", "propose"), commandJson.encodeToString(request), longRunning = true)
     suspend fun commitDirectorChat(storyID: String, request: DirectorChatCommitRequest): Accepted =
-        command(listOf("stories", storyID, "director-chat", "commit"), commandJson.encodeToString(request))
+        command(listOf("stories", storyID, "director-chat", "commit"), commandJson.encodeToString(request), longRunning = true)
     suspend fun discardDirectorChat(storyID: String, request: DirectorChatSessionRequest): DirectorChatView =
         command(listOf("stories", storyID, "director-chat", "discard"), commandJson.encodeToString(request))
 
@@ -159,8 +166,8 @@ class LinkClient(val address: HttpUrl, fingerprint: String, private val deviceTo
         return command(listOf(path), body, paired)
     }
 
-    private suspend inline fun <reified T> command(path: List<String>, body: String? = null, paired: Boolean = true, delete: Boolean = false, put: Boolean = false): T =
-        answer(execute(request(path, body, paired, delete, put)))
+    private suspend inline fun <reified T> command(path: List<String>, body: String? = null, paired: Boolean = true, delete: Boolean = false, put: Boolean = false, longRunning: Boolean = false): T =
+        answer(execute(request(path, body, paired, delete, put), longRunning))
 
     /** A command whose answer the phone does not read: its contract checked, a refusal thrown with its reason. */
     private suspend fun sent(path: List<String>, body: String? = null, delete: Boolean = false) {
@@ -181,8 +188,8 @@ class LinkClient(val address: HttpUrl, fingerprint: String, private val deviceTo
      * Sends [request] and reads its whole answer on OkHttp's own thread. A call starts on the main thread, where
      * Android forbids reading the network, and a long Scene's answer is still arriving when its headers do.
      */
-    internal suspend fun execute(request: Request): Pair<Response, String> = suspendCancellableCoroutine { continuation ->
-        val call = http.newCall(request)
+    internal suspend fun execute(request: Request, longRunning: Boolean = false): Pair<Response, String> = suspendCancellableCoroutine { continuation ->
+        val call = (if (longRunning) longHttp else http).newCall(request)
         continuation.invokeOnCancellation { call.cancel() }
         call.enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) {

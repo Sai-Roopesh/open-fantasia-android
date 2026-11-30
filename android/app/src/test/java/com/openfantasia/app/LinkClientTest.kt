@@ -83,4 +83,11 @@ class LinkClientTest {
                 Triple("GET", "/stories/story/paths", "")), sent)
         }
     }
+
+    @Test fun `Writers' Room long-running calls use extended read timeout`() {
+        MacServer().use { mac ->
+            assertTrue("longHttp read timeout must accommodate synchronous LLM calls", mac.client.longHttp.readTimeoutMillis >= 10 * 60_000)
+            assertTrue("default http client stays responsive for short metadata requests", mac.client.http.readTimeoutMillis <= 30_000)
+        }
+    }
 }

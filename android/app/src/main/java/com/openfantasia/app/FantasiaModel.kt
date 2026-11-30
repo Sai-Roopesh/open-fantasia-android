@@ -467,6 +467,7 @@ class FantasiaModel(private val link: FantasiaLink, private val previouslyStore:
         val scene = state.scene ?: return
         val text = state.directorChatDraft.trim()
         if (text.isEmpty() || state.directorChatBusy) return
+        val beforeCount = state.directorChat?.messages?.size ?: 0
         mutable.update { it.copy(directorChatBusy = true, directorChatDraft = "", problem = null) }
         viewModelScope.launch {
             try {
@@ -475,8 +476,15 @@ class FantasiaModel(private val link: FantasiaLink, private val previouslyStore:
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                mutable.update { it.copy(directorChatDraft = text) }
-                showProblem(e)
+                val synced = if (e !is LinkFailure || !e.versionMismatch) {
+                    runCatching { link.directorChat(scene.storyID) }.getOrNull()
+                } else null
+                if (synced != null && synced.messages.size > beforeCount) {
+                    mutable.update { it.copy(directorChat = synced, problem = null) }
+                } else {
+                    mutable.update { it.copy(directorChat = synced ?: it.directorChat, directorChatDraft = text) }
+                    showProblem(e)
+                }
             } finally {
                 mutable.update { it.copy(directorChatBusy = false) }
             }
@@ -929,6 +937,7 @@ class FantasiaModel(private val link: FantasiaLink, private val previouslyStore:
     private fun showProblem(e: Exception) {
         val problem = when (e) {
             is LinkFailure -> AppProblem(e.reason, e.traceID, e.versionMismatch)
+            is java.net.SocketTimeoutException -> AppProblem("The Mac took too long to answer. Try again.")
             is java.io.IOException -> AppProblem("The Mac is unreachable. Check that the phone and Mac share a network.")
             else -> AppProblem("The phone could not show this: ${e::class.simpleName}: ${e.message}")
         }
