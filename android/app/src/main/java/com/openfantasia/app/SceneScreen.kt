@@ -343,7 +343,8 @@ class SceneScrollState(val list: LazyListState) {
     enabled: Boolean,
     endScene: (String?) -> Unit,
     linger: (Boolean) -> Unit,
-    setReplyLength: (Length) -> Unit = {}
+    setReplyLength: (Length) -> Unit,
+    openDirector: () -> Unit = {} = {}
 ) {
     val active = enabled && !scene.replyComing && scene.turn.kind == TurnStateKind.Idle && scene.dayView == null
     var confirming by rememberSaveable(scene.storyID) { mutableStateOf(false) }
@@ -372,6 +373,10 @@ class SceneScrollState(val list: LazyListState) {
                 OutlinedButton(onClick = { confirming = true }, enabled = active, modifier = Modifier.height(36.dp), shape = FantasiaShapes.round,
                     border = BorderStroke(1.dp, if (active) FantasiaStrongLine else FantasiaLine), contentPadding = PaddingValues(horizontal = 12.dp)) {
                     Text("End scene", style = FantasiaType.meta, color = if (active) FantasiaSecondary else FantasiaDisabled)
+                }
+                OutlinedButton(onClick = openDirector, enabled = active, modifier = Modifier.height(36.dp).testTag("open-director-chat"), shape = FantasiaShapes.round,
+                    border = BorderStroke(1.dp, if (active) FantasiaStrongLine else FantasiaLine), contentPadding = PaddingValues(horizontal = 12.dp)) {
+                    Text("Director", style = FantasiaType.meta, color = if (active) FantasiaSecondary else FantasiaDisabled)
                 }
             }
             ReplyLengthSegmentedPill(

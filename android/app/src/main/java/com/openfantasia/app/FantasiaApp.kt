@@ -31,6 +31,7 @@ import kotlinx.coroutines.launch
             state.showingJournal -> model.closeJournal()
             state.showingStory -> model.closeStoryScreen()
             state.showingWorld -> model.closeWorld()
+            state.showingDirectorChat -> model.closeDirectorChat()
             state.showingBackstage -> model.closeBackstage()
             else -> model.home()
         }
@@ -76,6 +77,20 @@ import kotlinx.coroutines.launch
                         JournalScreen(state.journal, back = model::closeJournal, modifier = Modifier.weight(1f), open = { number ->
                             if (number == scene.scene.number) model.closeJournal() else model.openPastScene(number)
                         })
+                    } else if (state.showingDirectorChat) {
+                        DirectorChatScreen(
+                            view = state.directorChat,
+                            draft = state.directorChatDraft,
+                            busy = state.directorChatBusy,
+                            canCommit = state.canChangePath && !scene.replyComing,
+                            back = model::closeDirectorChat,
+                            writeDraft = model::writeDirectorChatDraft,
+                            send = model::sendDirectorMessage,
+                            propose = model::proposeDirectorBrief,
+                            commit = model::commitDirectorChat,
+                            discard = model::discardDirectorChat,
+                            modifier = Modifier.weight(1f)
+                        )
                     } else if (state.showingBackstage) {
                         BackstageScreen(state.backstage, firstName(scene.playerCharacter), state.canChangePath, back = model::closeBackstage,
                             removeTaste = model::removeTaste, modifier = Modifier.weight(1f), reword = { scope, line -> model.openStoryEditor(StoryEdit.Taste(line, scope)) },
@@ -102,9 +117,19 @@ import kotlinx.coroutines.launch
                             if (scene.dayView == null) HorizontalDivider(color = FantasiaHeaderLine)
                             Column(Modifier.padding(start = 16.dp, end = 16.dp, top = if (scene.dayView == null) 10.dp else 4.dp, bottom = if (scene.dayView == null) 18.dp else 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 if (scene.dayView == null && scene.turn.kind != com.openfantasia.protocol.TurnStateKind.Failed) {
-                                    SceneControls(scene, state.canChangeScene, model::endScene, model::linger, model::setReplyLength)
+                                    SceneControls(scene, state.canChangeScene, model::endScene, model::linger, model::setReplyLength, model::openDirectorChat)
                                 } else if (scene.dayView != null && scene.turn.kind != com.openfantasia.protocol.TurnStateKind.Failed) {
-                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                        OutlinedButton(
+                                            onClick = model::openDirectorChat,
+                                            enabled = state.canChangePath && !scene.replyComing,
+                                            modifier = Modifier.height(36.dp),
+                                            shape = FantasiaShapes.round,
+                                            border = androidx.compose.foundation.BorderStroke(1.dp, if (state.canChangePath && !scene.replyComing) FantasiaStrongLine else FantasiaLine),
+                                            contentPadding = PaddingValues(horizontal = 12.dp)
+                                        ) {
+                                            Text("Talk to Director", style = FantasiaType.meta, color = if (state.canChangePath && !scene.replyComing) FantasiaSecondary else FantasiaDisabled)
+                                        }
                                         ReplyLengthSegmentedPill(
                                             length = scene.replyLength ?: com.openfantasia.protocol.Length.Full,
                                             enabled = state.canChangePath && !scene.replyComing,

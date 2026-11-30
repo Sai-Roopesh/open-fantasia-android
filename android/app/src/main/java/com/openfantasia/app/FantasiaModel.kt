@@ -55,6 +55,11 @@ data class FantasiaState(
     val journal: JournalView? = null,
     val showingBackstage: Boolean = false,
     val backstage: BackstageView? = null,
+    /** Writers' Room (Talk to the Director, docs/adr/0027), while open. */
+    val showingDirectorChat: Boolean = false,
+    val directorChat: DirectorChatView? = null,
+    val directorChatDraft: String = "",
+    val directorChatBusy: Boolean = false,
     /** The World screen, while it is open (openspec outside-the-scene: The World screen shows what the Player Character knows). */
     val showingWorld: Boolean = false,
     val world: WorldView? = null,
@@ -124,6 +129,7 @@ class FantasiaModel(private val link: FantasiaLink, private val previouslyStore:
         closePaths()
         closeJournal()
         closeBackstage()
+        closeDirectorChat()
         closeWorld()
         viewModelScope.launch {
             mutable.update { it.copy(scene = null, loading = true, problem = null) }
@@ -445,6 +451,108 @@ class FantasiaModel(private val link: FantasiaLink, private val previouslyStore:
     fun closeJournal() { outsideJob?.cancel(); mutable.update { it.copy(showingJournal = false, journal = null) } }
     fun openBackstage() = openOutside({ it.copy(showingBackstage = true, backstage = null) }) { id -> link.backstage(id).let { view -> { s: FantasiaState -> s.copy(backstage = view) } } }
     fun closeBackstage() { outsideJob?.cancel(); mutable.update { it.copy(showingBackstage = false, backstage = null) } }
+
+    // Writers' Room (Talk to the Director, docs/adr/0027).
+    fun openDirectorChat() = openOutside({ it.copy(showingDirectorChat = true, directorChat = null, problem = null) }) { id ->
+        link.directorChat(id).let { view -> { s: FantasiaState -> s.copy(directorChat = view) } }
+    }
+    fun closeDirectorChat() {
+        outsideJob?.cancel()
+        mutable.update { it.copy(showingDirectorChat = false, directorChatBusy = false) }
+    }
+    fun writeDirectorChatDraft(text: String) { mutable.update { it.copy(directorChatDraft = text) } }
+
+    fun sendDirectorMessage(fresh: Boolean = false) {
+        val state = mutable.value
+        val scene = state.scene ?: return
+        val text = state.directorChatDraft.trim()
+        if (text.isEmpty() || state.directorChatBusy) return
+        mutable.update { it.copy(directorChatBusy = true, directorChatDraft = "", problem = null) }
+        viewModelScope.launch {
+            try {
+                val updated = link.sendDirectorMessage(scene.storyID, DirectorChatMessageRequest(text = text, fresh = fresh))
+                mutable.update { it.copy(directorChat = updated) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                mutable.update { it.copy(directorChatDraft = text) }
+                showProblem(e)
+            } finally {
+                mutable.update { it.copy(directorChatBusy = false) }
+            }
+        }
+    }
+
+    fun proposeDirectorBrief() {
+        val state = mutable.value
+        val scene = state.scene ?: return
+        val sessionID = state.directorChat?.sessionID ?: return
+        if (state.directorChatBusy) return
+        mutable.update { it.copy(directorChatBusy = true, problem = null) }
+        viewModelScope.launch {
+            try {
+                val updated = link.proposeDirectorBrief(scene.storyID, DirectorChatSessionRequest(sessionID = sessionID))
+                mutable.update { it.copy(directorChat = updated) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                showProblem(e)
+            } finally {
+                mutable.update { it.copy(directorChatBusy = false) }
+            }
+        }
+    }
+
+    fun commitDirectorChat(summary: String, keepInMind: List<String>, thisScene: String?, scope: String) {
+        val state = mutable.value
+        val scene = state.scene ?: return
+        val sessionID = state.directorChat?.sessionID ?: return
+        if (state.directorChatBusy) return
+        mutable.update { it.copy(directorChatBusy = true, problem = null) }
+        viewModelScope.launch {
+            try {
+                link.commitDirectorChat(
+                    scene.storyID,
+                    DirectorChatCommitRequest(
+                        sessionID = sessionID,
+                        after = scene.headEntryID,
+                        summary = summary.trim(),
+                        keepInMind = keepInMind.map(String::trim).filter(String::isNotEmpty),
+                        thisScene = thisScene?.trim()?.takeIf { it.isNotEmpty() },
+                        scope = scope
+                    )
+                )
+                val fresh = link.scene(scene.storyID)
+                mutable.update { it.copy(scene = visibleScene(fresh), showingDirectorChat = false, directorChat = null, directorChatDraft = "") }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                showProblem(e)
+            } finally {
+                mutable.update { it.copy(directorChatBusy = false) }
+            }
+        }
+    }
+
+    fun discardDirectorChat() {
+        val state = mutable.value
+        val scene = state.scene ?: return
+        val sessionID = state.directorChat?.sessionID ?: return
+        if (state.directorChatBusy) return
+        mutable.update { it.copy(directorChatBusy = true, problem = null) }
+        viewModelScope.launch {
+            try {
+                val updated = link.discardDirectorChat(scene.storyID, DirectorChatSessionRequest(sessionID = sessionID))
+                mutable.update { it.copy(directorChat = updated, directorChatDraft = "") }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                showProblem(e)
+            } finally {
+                mutable.update { it.copy(directorChatBusy = false) }
+            }
+        }
+    }
 
     /** Opens a screen outside the Scene and reads it from the Mac, only now that it is visited. */
     private fun openOutside(open: (FantasiaState) -> FantasiaState, read: suspend (String) -> (FantasiaState) -> FantasiaState) {

@@ -52,6 +52,12 @@ interface FantasiaLink {
     suspend fun writeNote(storyID: String, request: SteeringNoteRequest): Unit = throw LinkFailure("Notes are not on this link")
     suspend fun deleteNote(storyID: String, noteID: String): Unit = throw LinkFailure("Notes are not on this link")
     suspend fun editNote(storyID: String, noteID: String, request: SteeringNoteEditRequest): Unit = throw LinkFailure("Notes are not on this link")
+    // Writers' Room (Talk to the Director, docs/adr/0027).
+    suspend fun directorChat(storyID: String): DirectorChatView = throw LinkFailure("Writers' Room is not on this link")
+    suspend fun sendDirectorMessage(storyID: String, request: DirectorChatMessageRequest): DirectorChatView = throw LinkFailure("Writers' Room is not on this link")
+    suspend fun proposeDirectorBrief(storyID: String, request: DirectorChatSessionRequest): DirectorChatView = throw LinkFailure("Writers' Room is not on this link")
+    suspend fun commitDirectorChat(storyID: String, request: DirectorChatCommitRequest): Accepted = throw LinkFailure("Writers' Room is not on this link")
+    suspend fun discardDirectorChat(storyID: String, request: DirectorChatSessionRequest): DirectorChatView = throw LinkFailure("Writers' Room is not on this link")
     // The player's brief and reactions (openspec long-run: The player steers with a brief and reactions).
     suspend fun setBrief(storyID: String, request: BriefRequest): Accepted = throw LinkFailure("The brief is not on this link")
     suspend fun react(storyID: String, request: ReactionRequest): Accepted = throw LinkFailure("Reactions are not on this link")

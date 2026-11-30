@@ -73,8 +73,19 @@ export function apply(state: State | null, entry: Entry): State {
     case "chronicle":
       return ended(chronicled(state, payload, entry.id), "chronicler");
     case "outline_set": {
-      const outlined = { ...state, outline: { ...payload.outline, version: (state.outline?.version ?? 0) + 1 } };
+      const outlined = {
+        ...state,
+        outline: { ...payload.outline, version: (state.outline?.version ?? 0) + 1 },
+        pendingBriefs: payload.outline.deep ? [] : state.pendingBriefs
+      };
       return payload.planFollows ? outlined : ended(outlined, "director");
+    }
+    case "director_brief": {
+      const pendingBriefs = [...state.pendingBriefs, { id: entry.id, summary: payload.summary, keepInMind: payload.keepInMind, scene: payload.scene }];
+      const scene = state.scene && !state.scene.closed && payload.scope === "this_scene_and_future" && payload.thisScene
+        ? { ...state.scene, guidance: { entryId: entry.id, text: payload.thisScene } }
+        : state.scene;
+      return { ...state, pendingBriefs, scene };
     }
     case "director_plan":
       return ended(planned(state, payload), "director");
@@ -364,7 +375,7 @@ function setUp({ storyFile, portraits }: StorySetUp): State {
     landmarks: (file.landmarks ?? []).map(landmark => ({ name: landmark.name, at: landmark.at, what: landmark.what })),
     threads: (file.threads ?? []).map(thread => ({ name: thread.name, now: thread.now })),
     lives: {}, facts: [], meanwhile: [], bonds, known, calendar: [], on: [], plan: null, recentPlans: [],
-    truth: { ...emptyTruth(), rules: startingRules(file), beliefs: startingBeliefs(file) }, outline: null,
+    truth: { ...emptyTruth(), rules: startingRules(file), beliefs: startingBeliefs(file) }, outline: null, pendingBriefs: [],
     storySoFar: { acts: [], weeks: [], scenes: [] }, curve: [], recorded: [], occurrences: {}, played: [], introduced: [],
     scene: null, pendingDirection: null
   };

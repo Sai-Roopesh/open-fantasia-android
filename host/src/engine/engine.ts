@@ -8,6 +8,7 @@ import { rephraseReply } from "../agents/rephraser.js";
 import { Drafts, type Draft } from "../store/drafts.js";
 import { writeChronicle } from "../agents/chronicler.js";
 import { directionDue, writePlan } from "../agents/director.js";
+import { chatWithDirector, directorStandingSnapshot, synthesizeDirectorProposal } from "../agents/director-chat.js";
 import { outlineDue, outlineSet, writeOutline, type OutlineAsk } from "../agents/outline.js";
 import { foldDue, writeFold } from "../agents/folder.js";
 import { writeWeave } from "../agents/weaver.js";
@@ -21,8 +22,9 @@ import { nameIndex, storyName } from "../story/names.js";
 import { checkPerson, portraitExtension } from "./people.js";
 import { arcsSet, clockSet, landmarkDropped, landmarkSet, placeSet, premiseSet, replyLengthSet, styleSet, worldSet, worldStands } from "./story.js";
 import type { Models } from "../models/model-call.js";
-import type { Accepted, ChooseRequest, SceneEnd, StoryEvent, TurnAccepted, TurnState } from "../protocol/generated/link.js";
+import type { Accepted, ChooseRequest, DirectorChatCommitRequest, DirectorChatView, SceneEnd, StoryEvent, TurnAccepted, TurnState } from "../protocol/generated/link.js";
 import { answerNotes, besideOf, forgetLesson, rewordLesson, setBrief, setReaction, tasteOf, writeNote, type TasteScope } from "../store/beside.js";
+import { appendDirectorMessage, commitDirectorSession, createDirectorSession, directorMessages, directorSessionById, discardDirectorSession, openDirectorSession, saveDirectorProposal } from "../store/director-chat.js";
 import type { StoryPath } from "../store/tree.js";
 import { SCENE_END_KINDS, type Entry, type EntryKind, type OutlineSet, type Payload, type WorldMoved } from "../story/entries.js";
 import type { Beside } from "../story/beside.js";
@@ -144,6 +146,8 @@ export class Engine {
   private readonly turned = new Map<string, { head: string; ask: OutlineAsk; lookups: string[] }>();
   /** Once `resumeAll` runs (live server), fresh Paths without an Outline automatically run the Director at the start. */
   private autoPrepare = false;
+  /** Serializes concurrent Writers' Room chat/propose calls per Story without blocking ordinary Story reads. */
+  private readonly directorChats = new Set<string>();
   private readonly bus = new EventEmitter();
   private readonly drafts: Drafts;
 
@@ -260,6 +264,190 @@ export class Engine {
     const clean = (lines: string[]) => lines.map(line => line.trim()).filter(Boolean);
     setBrief(this.mac, storyId, { more: clean(more), less: clean(less) });
     return { head_entry_id: path.headEntryId, trace_id: traceId };
+  }
+
+  // ---------------------------------------------------------------- Writers' Room (Talk to the Director, docs/adr/0027)
+
+  /** Current Path-scoped Writers' Room session view, without mutating the Story. */
+  directorChatView(storyId: string, traceId: string): DirectorChatView {
+    const path = this.path(storyId);
+    const state = this.mac.states.at(path.headEntryId);
+    const session = openDirectorSession(this.mac, storyId, path.id);
+    const messages = session ? directorMessages(this.mac, session.id) : [];
+    return {
+      story_id: storyId,
+      path_id: path.id,
+      head_entry_id: path.headEntryId,
+      scene_open: Boolean(state.scene && !state.scene.closed),
+      session_id: session?.id ?? null,
+      stale: session ? session.anchorEntryId !== path.headEntryId : false,
+      messages: messages.map(msg => ({ seq: msg.seq, role: msg.role, text: msg.text, created_at: msg.createdAt })),
+      proposal: session?.proposal
+        ? { summary: session.proposal.summary, keep_in_mind: session.proposal.keepInMind, this_scene: session.proposal.thisScene }
+        : null,
+      trace_id: traceId
+    };
+  }
+
+  /** Sends one out-of-character message to the Director in the Writers' Room; never mutates the Story Path. */
+  async sendDirectorMessage(storyId: string, text: string, fresh: boolean, traceId: string): Promise<DirectorChatView> {
+    const words = text.trim();
+    if (!words) throw new LinkError("invalid", "Write what you want to discuss with the Director.");
+    if (this.directorChats.has(storyId)) throw new LinkError("busy", "The Director is already answering in the Writers' Room.");
+    const path = this.path(storyId);
+    this.directorChats.add(storyId);
+    try {
+      let session = fresh ? null : openDirectorSession(this.mac, storyId, path.id);
+      if (!session) {
+        const { state, entries } = sceneEntries(this.mac, path.headEntryId);
+        const beside = besideOf(this.mac, storyId, path.headEntryId);
+        const snapshot = directorStandingSnapshot(state, beside, entries);
+        session = createDirectorSession(this.mac, storyId, path.id, path.headEntryId, snapshot);
+      }
+      const anchorState = this.mac.states.at(session.anchorEntryId);
+      const history = directorMessages(this.mac, session.id).map(msg => ({ role: msg.role, text: msg.text }));
+      const reply = await chatWithDirector(
+        this.models,
+        this.choices("director"),
+        anchorState,
+        session.standingSnapshot,
+        [...history, { role: "user", text: words }],
+        session.anchorEntryId,
+        storyId,
+        traceId,
+        new AbortController().signal
+      );
+      appendDirectorMessage(this.mac, session.id, "user", words);
+      appendDirectorMessage(this.mac, session.id, "assistant", reply.text, reply.callId);
+      return this.directorChatView(storyId, traceId);
+    } finally {
+      this.directorChats.delete(storyId);
+    }
+  }
+
+  /** Synthesizes the agreed Writers' Room direction into a preview proposal using the cached session prefix. */
+  async proposeDirectorBrief(storyId: string, sessionId: string, traceId: string): Promise<DirectorChatView> {
+    if (this.directorChats.has(storyId)) throw new LinkError("busy", "The Director is already working in the Writers' Room.");
+    const path = this.path(storyId);
+    const session = directorSessionById(this.mac, storyId, sessionId);
+    if (!session || session.pathId !== path.id || session.status !== "open") {
+      throw new LinkError("not_found", "That Writers' Room conversation is no longer open on this Path.");
+    }
+    const history = directorMessages(this.mac, session.id).map(msg => ({ role: msg.role, text: msg.text }));
+    if (!history.some(msg => msg.role === "assistant")) {
+      throw new LinkError("invalid", "Talk with the Director first before preparing a plan.");
+    }
+    this.directorChats.add(storyId);
+    try {
+      const currentState = this.mac.states.at(path.headEntryId);
+      const synthesized = await synthesizeDirectorProposal(
+        this.models,
+        this.choices("director"),
+        currentState,
+        session.standingSnapshot,
+        history,
+        session.anchorEntryId,
+        storyId,
+        traceId,
+        new AbortController().signal
+      );
+      saveDirectorProposal(this.mac, session.id, synthesized.value);
+      return this.directorChatView(storyId, traceId);
+    } finally {
+      this.directorChats.delete(storyId);
+    }
+  }
+
+  /**
+   * Commits an approved Writers' Room brief onto the current Path (docs/adr/0027):
+   * - Mid-Scene: writes immutable `director_brief` (0 extra LLM calls, 0% Turn 0 cache bust); Scene-end Director folds
+   *   it into the deep Outline automatically.
+   * - At Day View: writes `director_brief` and immediately updates `outline_set` + `director_plan` so Day View offers
+   *   refresh right away with no redundant deep re-plan after the next Scene.
+   */
+  async commitDirectorChat(storyId: string, request: DirectorChatCommitRequest, traceId: string): Promise<Accepted> {
+    if (this.directorChats.has(storyId)) throw new LinkError("busy", "The Director is still answering in the Writers' Room.");
+    const { path } = this.idleHead(storyId, request.after);
+    const session = directorSessionById(this.mac, storyId, request.session_id);
+    if (!session || session.pathId !== path.id || session.status !== "open") {
+      throw new LinkError("not_found", "That Writers' Room conversation is no longer open on this Path.");
+    }
+    const summary = request.summary.trim();
+    if (!summary) throw new LinkError("invalid", "Write a direction summary to apply to the Story.");
+    const keepInMind = [...new Set(request.keep_in_mind.map(line => line.trim()).filter(Boolean))].slice(0, 8);
+    const state = this.mac.states.at(path.headEntryId);
+    const sceneOpen = Boolean(state.scene && !state.scene.closed);
+    const cleanThisScene = request.this_scene?.trim() || null;
+    const scope = sceneOpen && request.scope === "this_scene_and_future" && cleanThisScene ? "this_scene_and_future" : "future";
+    const thisScene = scope === "this_scene_and_future" ? cleanThisScene : null;
+
+    const briefEntry = this.write(storyId, path, {
+      kind: "director_brief",
+      summary,
+      keepInMind,
+      thisScene,
+      scope,
+      scene: state.scene?.number ?? 0,
+      sessionId: session.id,
+      callId: null,
+      model: null
+    });
+    commitDirectorSession(this.mac, session.id, briefEntry.id);
+
+    let headId = briefEntry.id;
+    const atDayView = Boolean(state.scene?.closed && state.scene.ended.includes("weaver"));
+    if (atDayView) {
+      this.directorChats.add(storyId);
+      try {
+        const signal = new AbortController().signal;
+        const afterBrief = this.mac.states.at(headId);
+        const beside = besideOf(this.mac, storyId, headId);
+        const ask: OutlineAsk = {
+          why: "steered",
+          reason: `The player agreed on a new direction in the Writers' Room: ${summary} Re-plan the current Act deeply so it follows their direction.`
+        };
+        const deep = await writeOutline(this.models, this.choices("director"), afterBrief, beside, ask, { storyId, head: headId }, traceId, signal);
+        const outlinePayload = outlineSet(deep, ask, true);
+        const outlineEntry = this.mac.tree.append(storyId, headId, outlinePayload);
+        if (!this.mac.tree.moveHead(path.id, headId, outlineEntry.id)) throw new LinkError("stale_head", "The Story moved on while updating the Outline.");
+        if (deep.value.answered.length) answerNotes(this.mac, storyId, this.mac.states.at(outlineEntry.id).outline?.version ?? 0, outlineEntry.id);
+        this.models.attach(outlinePayload.callId, outlineEntry.id);
+        headId = outlineEntry.id;
+
+        const afterOutline = this.mac.states.at(headId);
+        const planReason = `The Outline was updated from the Writers' Room: ${summary}`;
+        const planned = await writePlan(this.models, this.choices("director"), afterOutline, beside, planReason, { storyId, head: headId }, traceId, signal);
+        const planPayload = {
+          kind: "director_plan" as const,
+          ...planned.value,
+          reason: planReason,
+          afterScene: afterOutline.scene?.number ?? 0,
+          dropped: planned.dropped,
+          callId: planned.callId,
+          model: planned.model
+        };
+        const planEntry = this.mac.tree.append(storyId, headId, planPayload);
+        if (!this.mac.tree.moveHead(path.id, headId, planEntry.id)) throw new LinkError("stale_head", "The Story moved on while updating the Stretch.");
+        this.models.attach(planned.callId, planEntry.id);
+        headId = planEntry.id;
+        const seq = this.newestSeq(storyId);
+        this.emit(storyId, { id: String(seq), event: { kind: "path_changed", seq } });
+      } finally {
+        this.directorChats.delete(storyId);
+      }
+    }
+
+    return { head_entry_id: headId, trace_id: traceId };
+  }
+
+  /** Discards an open Writers' Room conversation without writing anything to the Story Path. */
+  discardDirectorChat(storyId: string, sessionId: string, traceId: string): DirectorChatView {
+    const path = this.path(storyId);
+    const session = directorSessionById(this.mac, storyId, sessionId);
+    if (session && session.pathId === path.id && session.status === "open") {
+      discardDirectorSession(this.mac, session.id);
+    }
+    return this.directorChatView(storyId, traceId);
   }
 
   /** The player's reaction to a Scene played on the Path they are on, or its clearing, kept scoped to that Scene's close entry. */

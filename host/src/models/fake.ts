@@ -118,8 +118,24 @@ interface DirectorFacts {
   setups: { id: string; what: string }[];
 }
 
-/** Whether a Director's call is for the Outline, not a Stretch plan. */
-const isOutline = (request: ModelRequest) => (request.facts as { job?: string } | undefined)?.job === "outline";
+/** Whether a Director's call is for the Outline, Writers' Room chat, or proposal synthesis. */
+const directorJob = (request: ModelRequest) => (request.facts as { job?: string } | undefined)?.job;
+const isOutline = (request: ModelRequest) => directorJob(request) === "outline";
+const isDirectorChat = (request: ModelRequest) => directorJob(request) === "director_chat" || directorJob(request) === "director_propose";
+
+export function fakeDirectorChatAnswer(request: ModelRequest): Script {
+  const facts = request.facts as { job?: string; sceneOpen?: boolean } | undefined;
+  if (facts?.job === "director_propose") {
+    return {
+      answer: JSON.stringify({
+        summary: "Shift upcoming scenes to bring the underlying tension into the open while keeping everyone's established motives.",
+        keep_in_mind: ["Keep canon commitments and earlier turning points active."],
+        this_scene: facts.sceneOpen ? "Let the unspoken tension surface naturally without forcing a confession." : null
+      })
+    };
+  }
+  return { answer: "That fits where everyone stands. I can weave that into the next Stretch and keep the earlier facts active—tap Apply whenever you're ready." };
+}
 
 interface OutlineFacts {
   job: "outline";
@@ -225,11 +241,13 @@ export class FakeModels implements ModelRunner {
   readonly director: ScriptedRunner;
   /** The Director's Outline calls, apart from its Stretch plans, so a test can script either. */
   readonly outline: ScriptedRunner;
+  /** The Director's Writers' Room chat & proposal calls, apart from Outline/Stretch. */
+  readonly directorChat: ScriptedRunner;
   readonly folder: ScriptedRunner;
   readonly editor: ScriptedRunner;
   readonly requests: ModelRequest[] = [];
 
-  constructor(scripts: { writer?: Script[]; actor?: Script[]; rephraser?: Script[]; chronicler?: Script[]; weaver?: Script[]; director?: Script[]; outline?: Script[]; folder?: Script[]; editor?: Script[] } = {}, actorFallback: (request: ModelRequest) => Script = () => ({ answer: "She looks at you, and waits." })) {
+  constructor(scripts: { writer?: Script[]; actor?: Script[]; rephraser?: Script[]; chronicler?: Script[]; weaver?: Script[]; director?: Script[]; outline?: Script[]; directorChat?: Script[]; folder?: Script[]; editor?: Script[] } = {}, actorFallback: (request: ModelRequest) => Script = () => ({ answer: "She looks at you, and waits." })) {
     this.writer = new ScriptedRunner(scripts.writer ?? [], fakeWriterAnswer);
     this.actor = new ScriptedRunner(scripts.actor ?? [], actorFallback);
     this.rephraser = new ScriptedRunner(scripts.rephraser ?? [], fakeRephraseAnswer);
@@ -237,6 +255,7 @@ export class FakeModels implements ModelRunner {
     this.weaver = new ScriptedRunner(scripts.weaver ?? [], fakeWeaveAnswer);
     this.director = new ScriptedRunner(scripts.director ?? [], fakeDirectorAnswer);
     this.outline = new ScriptedRunner(scripts.outline ?? [], fakeOutlineAnswer);
+    this.directorChat = new ScriptedRunner(scripts.directorChat ?? [], fakeDirectorChatAnswer);
     this.folder = new ScriptedRunner(scripts.folder ?? [], fakeFoldAnswer);
     this.editor = new ScriptedRunner(scripts.editor ?? [], fakeEditorAnswer);
   }
@@ -257,7 +276,7 @@ export class FakeModels implements ModelRunner {
       onText(answer);
       return answer;
     }
-    const director = isOutline(request) ? this.outline : this.director;
+    const director = isDirectorChat(request) ? this.directorChat : isOutline(request) ? this.outline : this.director;
     const runner = request.agent === "writer" ? this.writer : request.agent === "rephraser" ? this.rephraser : request.agent === "chronicler" ? this.chronicler : request.agent === "weaver" ? this.weaver
       : request.agent === "director" ? director : request.agent === "folder" ? this.folder : request.agent === "editor" ? this.editor : this.actor;
     return runner.run(request, onText, signal, tools);

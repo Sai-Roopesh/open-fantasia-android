@@ -8,7 +8,7 @@ import type { ArcStep, Beat, Engagement, Landmark, LeadMove, ModelChoice, NewThi
  * agents recorded at a Scene's end. The State on a Path is what all of them add up to.
  */
 export type Payload = StorySetUp | SceneOpened | MoveWritten | Redo | BeatNote | ReplyWritten | SceneClosed | FocusSet
-  | LingerSet | KnownSet | PersonSet | LeadSet | GroupSet | PortraitSet | StoryEdit
+  | LingerSet | KnownSet | PersonSet | LeadSet | GroupSet | PortraitSet | StoryEdit | DirectorBrief
   | SceneRecorded | Chronicle | WorldMoved | DirectorPlan | StoryFolded | OutlineSet;
 
 /**
@@ -19,7 +19,7 @@ export type Payload = StorySetUp | SceneOpened | MoveWritten | Redo | BeatNote |
 export const EDIT_KINDS: ReadonlySet<string> = new Set([
   "known_set", "person_set", "lead_set", "group_set", "portrait_set", "premise_set", "style_set",
   "reply_length_set", "arcs_set", "landmark_set", "landmark_dropped", "place_set", "world_set", "clock_set",
-  "routine_set"
+  "routine_set", "director_brief"
 ] satisfies Payload["kind"][]);
 
 /** What a Scene's end writes, each by its step (docs/adr/0016). */
@@ -157,6 +157,24 @@ export interface PlaceSet { kind: "place_set"; place: Place; institution: boolea
 export interface WorldSet { kind: "world_set"; summary: string; history: string }
 export interface ClockSet { kind: "clock_set"; clock: string; /** Day 1's date, "YYYY-MM-DD", or null for no calendar. */ dayOne: string | null }
 export interface RoutineSet { kind: "routine_set"; routine: string[] }
+
+export type BriefScope = "future" | "this_scene_and_future";
+
+/**
+ * Player-approved direction committed from the Writers' Room (Talk to the Director, docs/adr/0027).
+ * Lives on the Path so Rewind, Try Another Way, and Rebuild preserve strict branch isolation.
+ */
+export interface DirectorBrief {
+  kind: "director_brief";
+  summary: string;
+  keepInMind: string[];
+  thisScene: string | null;
+  scope: BriefScope;
+  scene: number;
+  sessionId: string;
+  callId: string | null;
+  model: ModelChoice | null;
+}
 
 export interface ReplyWritten {
   kind: "reply";

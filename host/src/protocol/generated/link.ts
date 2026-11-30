@@ -2147,3 +2147,40 @@ export interface SteeringNoteEditRequest {
   text: string;
   active: boolean;
 }
+export interface DirectorChatMessage {
+  seq: number;
+  role: "user" | "assistant";
+  text: string;
+  created_at: string;
+}
+export interface DirectorBriefProposal {
+  summary: string;
+  keep_in_mind: string[];
+  this_scene: string | null;
+}
+export interface DirectorChatView {
+  story_id: string;
+  path_id: string;
+  head_entry_id: string;
+  scene_open: boolean;
+  session_id: string | null;
+  stale: boolean;
+  messages: DirectorChatMessage[];
+  proposal: DirectorBriefProposal | null;
+  trace_id: string;
+}
+export interface DirectorChatMessageRequest {
+  text: string;
+  fresh?: boolean | null;
+}
+export interface DirectorChatSessionRequest {
+  session_id: string;
+}
+export interface DirectorChatCommitRequest {
+  session_id: string;
+  after: string;
+  summary: string;
+  keep_in_mind: string[];
+  this_scene?: string | null;
+  scope: "future" | "this_scene_and_future";
+}

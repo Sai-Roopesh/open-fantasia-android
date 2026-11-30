@@ -9,7 +9,7 @@ import type { Engine } from "../engine/engine.js";
 import type { Mac } from "../mac.js";
 import type { ModelChoice } from "../story/state.js";
 import { CONTRACT_VERSION } from "../protocol/generated/contract.js";
-import type { ArcsRequest, ChooseRequest, ClockRequest, DropLandmarkRequest, LandmarkRequest, PlaceRequest, PremiseRequest, ReplyLengthRequest, RewordTasteRequest, StyleRequest, WorldRequest, EditRequest, GroupRequest, LeadRequest, PersonEdit, RetryRequest, SetActorRequest, SetEditorEnabledRequest, BriefRequest, ReactionRequest, SetJobModelRequest, EndSceneRequest, ErrorBody, FocusRequest, LingerRequest, MoveRequest, PairRequest, RedoRequest, RemoveTasteRequest, RenamePathRequest, RewindRequest, SteeringNoteRequest, TryAnotherWayRequest } from "../protocol/generated/link.js";
+import type { ArcsRequest, ChooseRequest, ClockRequest, DirectorChatCommitRequest, DirectorChatMessageRequest, DirectorChatSessionRequest, DropLandmarkRequest, LandmarkRequest, PlaceRequest, PremiseRequest, ReplyLengthRequest, RewordTasteRequest, StyleRequest, WorldRequest, EditRequest, GroupRequest, LeadRequest, PersonEdit, RetryRequest, SetActorRequest, SetEditorEnabledRequest, BriefRequest, ReactionRequest, SetJobModelRequest, EndSceneRequest, ErrorBody, FocusRequest, LingerRequest, MoveRequest, PairRequest, RedoRequest, RemoveTasteRequest, RenamePathRequest, RewindRequest, SteeringNoteRequest, TryAnotherWayRequest } from "../protocol/generated/link.js";
 import { dropNote, editNote, writeNote } from "../store/beside.js";
 import type { SteeringNoteEditRequest } from "../protocol/generated/link.js";
 import { newTraceId, Traces } from "../trace.js";
@@ -69,6 +69,9 @@ const validRetry = ajv.compile<RetryRequest>({ $ref: "link#/$defs/RetryRequest" 
 const validBrief = ajv.compile<BriefRequest>({ $ref: "link#/$defs/BriefRequest" });
 const validReaction = ajv.compile<ReactionRequest>({ $ref: "link#/$defs/ReactionRequest" });
 const validSteeringNote = ajv.compile<SteeringNoteRequest>({ $ref: "link#/$defs/SteeringNoteRequest" });
+const validDirectorChatMessage = ajv.compile<DirectorChatMessageRequest>({ $ref: "link#/$defs/DirectorChatMessageRequest" });
+const validDirectorChatSession = ajv.compile<DirectorChatSessionRequest>({ $ref: "link#/$defs/DirectorChatSessionRequest" });
+const validDirectorChatCommit = ajv.compile<DirectorChatCommitRequest>({ $ref: "link#/$defs/DirectorChatCommitRequest" });
 
 const IMAGE_TYPES: Record<string, string> = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp" };
 
@@ -238,6 +241,26 @@ export function buildLink(options: LinkOptions): FastifyInstance {
     if (!validNoteEdit(request.body) || !request.body.text.trim()) throw new LinkError("invalid", "A Direction needs its words and active status.");
     if (!editNote(mac, request.params.id, request.params.note, request.body.text, request.body.active)) throw new LinkError("not_found", "That Direction is not in this Story.");
     return backstageView(mac, request.params.id, request.traceId);
+  });
+
+  // Writers' Room (Talk to the Director, docs/adr/0027): out-of-character discussion + explicit commit to the Path.
+  app.get<{ Params: { id: string } }>("/stories/:id/director-chat", async request =>
+    engine.directorChatView(request.params.id, request.traceId));
+  app.post<{ Params: { id: string } }>("/stories/:id/director-chat/message", async request => {
+    if (!validDirectorChatMessage(request.body)) throw new LinkError("invalid", "Write a message for the Director.");
+    return engine.sendDirectorMessage(request.params.id, request.body.text, Boolean(request.body.fresh), request.traceId);
+  });
+  app.post<{ Params: { id: string } }>("/stories/:id/director-chat/propose", async request => {
+    if (!validDirectorChatSession(request.body)) throw new LinkError("invalid", "Preparing a plan needs the Writers' Room session id.");
+    return engine.proposeDirectorBrief(request.params.id, request.body.session_id, request.traceId);
+  });
+  app.post<{ Params: { id: string } }>("/stories/:id/director-chat/commit", async request => {
+    if (!validDirectorChatCommit(request.body)) throw new LinkError("invalid", "Applying the plan needs the session id, head entry, summary, and scope.");
+    return engine.commitDirectorChat(request.params.id, request.body, request.traceId);
+  });
+  app.post<{ Params: { id: string } }>("/stories/:id/director-chat/discard", async request => {
+    if (!validDirectorChatSession(request.body)) throw new LinkError("invalid", "Discarding a session needs its session id.");
+    return engine.discardDirectorChat(request.params.id, request.body.session_id, request.traceId);
   });
 
   // Editing (openspec scenes: Editing): the latest Move or Reply in place, anything earlier on a new Path.

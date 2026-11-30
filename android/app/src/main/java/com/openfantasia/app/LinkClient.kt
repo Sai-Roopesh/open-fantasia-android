@@ -131,6 +131,16 @@ class LinkClient(val address: HttpUrl, fingerprint: String, private val deviceTo
         command(listOf("stories", storyID, "reaction"), commandJson.encodeToString(request))
     suspend fun edit(storyID: String, request: EditRequest): Accepted =
         command(listOf("stories", storyID, "edit"), commandJson.encodeToString(request))
+    suspend fun directorChat(storyID: String): DirectorChatView =
+        command(listOf("stories", storyID, "director-chat"))
+    suspend fun sendDirectorMessage(storyID: String, request: DirectorChatMessageRequest): DirectorChatView =
+        command(listOf("stories", storyID, "director-chat", "message"), commandJson.encodeToString(request))
+    suspend fun proposeDirectorBrief(storyID: String, request: DirectorChatSessionRequest): DirectorChatView =
+        command(listOf("stories", storyID, "director-chat", "propose"), commandJson.encodeToString(request))
+    suspend fun commitDirectorChat(storyID: String, request: DirectorChatCommitRequest): Accepted =
+        command(listOf("stories", storyID, "director-chat", "commit"), commandJson.encodeToString(request))
+    suspend fun discardDirectorChat(storyID: String, request: DirectorChatSessionRequest): DirectorChatView =
+        command(listOf("stories", storyID, "director-chat", "discard"), commandJson.encodeToString(request))
 
     internal fun request(path: List<String>, body: String? = null, paired: Boolean = true, delete: Boolean = false, put: Boolean = false): Request {
         val url = address.newBuilder().apply { path.forEach { addPathSegment(it) } }.build()

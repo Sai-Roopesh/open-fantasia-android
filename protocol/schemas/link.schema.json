@@ -4026,6 +4026,199 @@
           "type": "boolean"
         }
       }
+    },
+    "DirectorChatMessage": {
+      "description": "One turn in an out-of-character Writers' Room discussion with the Director (docs/adr/0027).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "seq",
+        "role",
+        "text",
+        "created_at"
+      ],
+      "properties": {
+        "seq": {
+          "type": "integer"
+        },
+        "role": {
+          "type": "string",
+          "enum": [
+            "user",
+            "assistant"
+          ]
+        },
+        "text": {
+          "type": "string"
+        },
+        "created_at": {
+          "type": "string"
+        }
+      }
+    },
+    "DirectorBriefProposal": {
+      "description": "Structured preview synthesized from a Writers' Room session before committing to the Path.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "summary",
+        "keep_in_mind",
+        "this_scene"
+      ],
+      "properties": {
+        "summary": {
+          "type": "string"
+        },
+        "keep_in_mind": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "this_scene": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "DirectorChatView": {
+      "description": "Current Path-scoped Writers' Room session with the Director (docs/adr/0027).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "story_id",
+        "path_id",
+        "head_entry_id",
+        "scene_open",
+        "session_id",
+        "stale",
+        "messages",
+        "proposal",
+        "trace_id"
+      ],
+      "properties": {
+        "story_id": {
+          "type": "string"
+        },
+        "path_id": {
+          "type": "string"
+        },
+        "head_entry_id": {
+          "type": "string"
+        },
+        "scene_open": {
+          "type": "boolean"
+        },
+        "session_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "stale": {
+          "type": "boolean"
+        },
+        "messages": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DirectorChatMessage"
+          }
+        },
+        "proposal": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/DirectorBriefProposal"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "trace_id": {
+          "type": "string"
+        }
+      }
+    },
+    "DirectorChatMessageRequest": {
+      "description": "Sends a message to the Director in the Writers' Room.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "text"
+      ],
+      "properties": {
+        "text": {
+          "type": "string",
+          "minLength": 1
+        },
+        "fresh": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      }
+    },
+    "DirectorChatSessionRequest": {
+      "description": "Targets an open Writers' Room session (for proposing or discarding).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "session_id"
+      ],
+      "properties": {
+        "session_id": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "DirectorChatCommitRequest": {
+      "description": "Commits an approved Writers' Room brief onto the current Path (docs/adr/0027).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "session_id",
+        "after",
+        "summary",
+        "keep_in_mind",
+        "scope"
+      ],
+      "properties": {
+        "session_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "after": {
+          "type": "string",
+          "minLength": 1
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1
+        },
+        "keep_in_mind": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "this_scene": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "scope": {
+          "type": "string",
+          "enum": [
+            "future",
+            "this_scene_and_future"
+          ]
+        }
+      }
     }
   }
 }

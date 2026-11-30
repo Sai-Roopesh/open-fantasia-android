@@ -118,6 +118,11 @@ class MacConnection(
     override suspend fun deletePath(storyID: String, pathID: String): Accepted = command { it.deletePath(storyID, pathID) }
     override suspend fun clearPaths(storyID: String): Accepted = command { it.clearPaths(storyID) }
     override suspend fun edit(storyID: String, request: EditRequest): Accepted = command { it.edit(storyID, request) }
+    override suspend fun directorChat(storyID: String): DirectorChatView = read { it.directorChat(storyID) }
+    override suspend fun sendDirectorMessage(storyID: String, request: DirectorChatMessageRequest): DirectorChatView = command { it.sendDirectorMessage(storyID, request) }
+    override suspend fun proposeDirectorBrief(storyID: String, request: DirectorChatSessionRequest): DirectorChatView = command { it.proposeDirectorBrief(storyID, request) }
+    override suspend fun commitDirectorChat(storyID: String, request: DirectorChatCommitRequest): Accepted = command { it.commitDirectorChat(storyID, request) }
+    override suspend fun discardDirectorChat(storyID: String, request: DirectorChatSessionRequest): DirectorChatView = command { it.discardDirectorChat(storyID, request) }
     override suspend fun journal(storyID: String): JournalView = keptRead(storyID, "journal") { it.journal(storyID) }
     override suspend fun world(storyID: String): WorldView = keptRead(storyID, "world") { it.world(storyID) }
     // Editing needs the Mac: none of it is kept.

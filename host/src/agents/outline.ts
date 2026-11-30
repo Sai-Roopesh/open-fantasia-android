@@ -94,9 +94,14 @@ export function outlineDue(state: State, beside: Beside): { depth: "focused" | "
   if (!scene?.closed || scene.ended.includes("director") || outline.revisedAfter >= scene.number) return null;
   const act = currentAct(outline);
   const notes = waitingNotes(beside);
-  if (notes.length) {
-    const said = notes.map(note => `“${note.text}”`).join("; ");
-    return { depth: "deep", ask: { why: "steered", reason: `The player steered the Story: ${said}. Re-plan ${act?.title ?? "the current Act"} deeply so it follows ${notes.length === 1 ? "the note" : "the notes"}, over your own reading of play.` } };
+  const briefs = state.pendingBriefs;
+  if (notes.length || briefs.length) {
+    const parts = [
+      ...briefs.map(brief => `Writers' Room brief: ${brief.summary}`),
+      ...notes.map(note => `“${note.text}”`)
+    ];
+    const target = briefs.length ? "their direction" : notes.length === 1 ? "the note" : "the notes";
+    return { depth: "deep", ask: { why: "steered", reason: `The player steered the Story: ${parts.join("; ")}. Re-plan ${act?.title ?? "the current Act"} deeply so it follows ${target}, over your own reading of play.` } };
   }
   const ended = endedAct(state);
   if (ended) {
@@ -166,12 +171,23 @@ function taskText(state: State, ask: OutlineAsk): string {
   return [ask.reason, how[ask.why], write, isDeep(ask) ? DEEP.trim() : ""].filter(Boolean).join("\n\n");
 }
 
+/** Committed Writers' Room briefs on this Path awaiting Outline integration (docs/adr/0027). */
+function briefsPart(state: State): string | null {
+  if (!state.pendingBriefs.length) return null;
+  const lines = state.pendingBriefs.map((brief, index) => [
+    `${index + 1}. ${brief.summary}`,
+    ...brief.keepInMind.map(item => `   - Keep in mind: ${item}`)
+  ].join("\n"));
+  return section("writers_room_briefs", `Agreed direction from the player's Writers' Room discussion on this Path (follow this over earlier plans; later entries supersede earlier ones):\n${lines.join("\n")}`);
+}
+
 /**
  * The Outline's prompt, in the Director's four layers: the Outline as it stands is where things stand; this moment
- * brings the Stretch under way, the whole run, and the task, with how deep this pass goes.
+ * brings the Stretch under way, the whole run, any committed Writers' Room briefs, and the task, with how deep this
+ * pass goes.
  */
 export function outlinePrompt(state: State, beside: Beside, ask: OutlineAsk): { system: string; prompt: string } {
-  return directorCall(state, beside, [stretchPart(state), runPart(state), section("task", taskText(state, ask))]);
+  return directorCall(state, beside, [stretchPart(state), runPart(state), briefsPart(state), section("task", taskText(state, ask))]);
 }
 
 // ---------------------------------------------------------------- the answer

@@ -155,6 +155,7 @@ export function entryEvent(mac: Mac, storyId: string, entry: Entry): StoryEvent 
     case "world_set":
     case "clock_set":
     case "routine_set":
+    case "director_brief":
       return { kind: "path_changed", seq: entry.seq };
     case "world_moved":
       return payload.gap ? null : { kind: "world_moved", seq: entry.seq };

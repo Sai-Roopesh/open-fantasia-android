@@ -2708,3 +2708,78 @@ data class SteeringNoteEditRequest (
     val active: Boolean,
     val text: String
 )
+
+@Serializable
+data class DirectorChatMessage (
+    val seq: Long,
+    val role: String,
+    val text: String,
+
+    @SerialName("created_at")
+    val createdAt: String
+)
+
+@Serializable
+data class DirectorBriefProposal (
+    val summary: String,
+
+    @SerialName("keep_in_mind")
+    val keepInMind: List<String>,
+
+    @SerialName("this_scene")
+    val thisScene: String? = null
+)
+
+@Serializable
+data class DirectorChatView (
+    @SerialName("story_id")
+    val storyID: String,
+
+    @SerialName("path_id")
+    val pathID: String,
+
+    @SerialName("head_entry_id")
+    val headEntryID: String,
+
+    @SerialName("scene_open")
+    val sceneOpen: Boolean,
+
+    @SerialName("session_id")
+    val sessionID: String? = null,
+
+    val stale: Boolean,
+    val messages: List<DirectorChatMessage>,
+    val proposal: DirectorBriefProposal? = null,
+
+    @SerialName("trace_id")
+    val traceID: String
+)
+
+@Serializable
+data class DirectorChatMessageRequest (
+    val text: String,
+    val fresh: Boolean? = null
+)
+
+@Serializable
+data class DirectorChatSessionRequest (
+    @SerialName("session_id")
+    val sessionID: String
+)
+
+@Serializable
+data class DirectorChatCommitRequest (
+    @SerialName("session_id")
+    val sessionID: String,
+
+    val after: String,
+    val summary: String,
+
+    @SerialName("keep_in_mind")
+    val keepInMind: List<String>,
+
+    @SerialName("this_scene")
+    val thisScene: String? = null,
+
+    val scope: String
+)

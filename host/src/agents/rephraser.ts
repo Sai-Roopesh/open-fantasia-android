@@ -4,6 +4,7 @@ import type { ModelChoice } from "../story/state.js";
 import { asTurns, momentsPart, recallFacts, say, section, splitMoveNote, stripSceneState } from "../context/lens.js";
 import { nameIndex, namedIn } from "../story/names.js";
 import {
+  directorGuidancePart,
   mentionedPart,
   presentFor,
   proseStreamFilter,
@@ -127,10 +128,12 @@ export function rephraserCall(ask: ComposerAsk, draft: string, again?: { draft: 
     : null;
 
   const lengthGuide = replyLengthPart(state, ask.scene);
+  const guidance = directorGuidancePart(state, ask.scene);
   const extra: (string | null)[] = [
     opening === "day_view" ? section("now", `It is ${say(state, state.clock)}.`) : null,
     sceneDeltaPart(state, ask.scene),
     sceneControlsPart(state, ask.scene),
+    guidance,
     lengthGuide,
     mentionedPart(ask, standing),
     inlineNote ? section("director_note", `Author direction for this Reply (obey fully in the scene; never speak aloud or treat as dialogue):\n${inlineNote}`) : null,
@@ -143,6 +146,7 @@ export function rephraserCall(ask: ComposerAsk, draft: string, again?: { draft: 
     ...staticStanding,
     mentionedPart(ask, standing),
     state.scene && !state.scene.closed && state.scene.linger ? section("scene_controls", "Linger is on: hold the moment without forcing a payoff.") : sceneControlsPart(state, ask.scene),
+    guidance,
     section("reply_length", REPLY_LENGTH_GUIDE[state.replyLength]),
     section(`move by="${state.playerCharacter}"`, moveBody || ask.move),
     inlineNote ? section("director_note", `Author direction for this Reply (obey fully in the scene; never speak aloud or treat as dialogue):\n${inlineNote}`) : null,

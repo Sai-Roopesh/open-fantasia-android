@@ -7,7 +7,7 @@ export const DERIVED: ReadonlySet<string> = new Set(["chronicle", "outline_set",
 export const KINDS: ReadonlySet<string> = new Set([
   "scene_opened", "move", "redo", "beat_note", "reply", "scene_closed", "focus_set", "linger_set",
   "known_set", "person_set", "lead_set", "group_set", "portrait_set", "premise_set", "style_set", "reply_length_set", "arcs_set",
-  "landmark_set", "landmark_dropped", "place_set", "world_set", "clock_set", "routine_set"
+  "landmark_set", "landmark_dropped", "place_set", "world_set", "clock_set", "routine_set", "director_brief"
 ]);
 
 /** What a rebuild made. */

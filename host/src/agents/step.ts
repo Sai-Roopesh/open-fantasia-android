@@ -22,7 +22,7 @@ export interface Budget {
 }
 
 /** Each job's tight lookup & time budget (lean turns prevent runaway token loops while preserving tool lookups). */
-export const BUDGETS: Record<"composer" | "rephraser" | "editor" | "chronicler" | "weaver" | "directorFocused" | "directorDeep" | "folder", Budget> = {
+export const BUDGETS: Record<"composer" | "rephraser" | "editor" | "chronicler" | "weaver" | "directorFocused" | "directorDeep" | "directorChat" | "folder", Budget> = {
   composer: { turns: 4, ms: 240_000 },
   rephraser: { turns: 1, ms: 180_000 },
   editor: { turns: 1, ms: 90_000 },
@@ -30,6 +30,7 @@ export const BUDGETS: Record<"composer" | "rephraser" | "editor" | "chronicler" 
   weaver: { turns: 4, ms: 300_000 },
   directorFocused: { turns: 3, ms: 300_000 },
   directorDeep: { turns: 8, ms: 420_000 },
+  directorChat: { turns: 4, ms: 180_000 },
   folder: { turns: 1, ms: 180_000 }
 };
 

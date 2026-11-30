@@ -134,6 +134,20 @@ export function sceneControlsPart(state: State, scene: Entry[]): string | null {
   return lines.length ? section("scene_controls", lines.join("\n")) : null;
 }
 
+/**
+ * Emits `<director_guidance>` ONCE on the active Move turn right after a committed `director_brief` whose scope
+ * includes the current open Scene (docs/adr/0027) — keeping Turn 0 100% immutable (max KV-cache) and leaving
+ * subsequent turns bare.
+ */
+export function directorGuidancePart(state: State, scene: Entry[]): string | null {
+  const current = state.scene;
+  if (!current || current.closed || !current.guidance) return null;
+  const lastReplyAt = scene.findLastIndex(entry => entry.payload.kind === "reply");
+  const sinceReply = lastReplyAt >= 0 ? scene.slice(lastReplyAt + 1) : scene;
+  if (!sinceReply.some(entry => entry.id === current.guidance?.entryId)) return null;
+  return section("director_guidance", `Writers' Room guidance for this Scene (steer characters and tension naturally without scripting the player's choices or echoing this aloud):\n${current.guidance.text}`);
+}
+
 function composerFacts(ask: ComposerAsk) {
   return {
     opening: openingOf(ask.state),
@@ -186,12 +200,14 @@ export function composerCall(ask: ComposerAsk, again?: { draft: string; notes: s
     : null;
 
   const lengthGuide = replyLengthPart(state, ask.scene);
+  const guidance = directorGuidancePart(state, ask.scene);
   const extra: (string | null)[] = [
     dayViewTask,
     sceneThatMatters,
     opening === "day_view" ? section("now", `It is ${say(state, state.clock)}.`) : null,
     sceneDeltaPart(state, ask.scene),
     sceneControlsPart(state, ask.scene),
+    guidance,
     lengthGuide,
     mentionedPart(ask, standing),
     inlineNote ? section("director_note", `Author direction for this Reply (obey fully in the scene; never speak aloud or treat as dialogue):\n${inlineNote}`) : null,
@@ -206,6 +222,7 @@ export function composerCall(ask: ComposerAsk, again?: { draft: string; notes: s
     sceneThatMatters,
     mentionedPart(ask, standing),
     state.scene && !state.scene.closed && state.scene.linger ? section("scene_controls", "Linger is on: hold the moment without forcing a payoff.") : sceneControlsPart(state, ask.scene),
+    guidance,
     section("reply_length", REPLY_LENGTH_GUIDE[state.replyLength]),
     section(`move by="${state.playerCharacter}"`, moveBody || ask.move),
     inlineNote ? section("director_note", `Author direction for this Reply (obey fully in the scene; never speak aloud or treat as dialogue):\n${inlineNote}`) : null,

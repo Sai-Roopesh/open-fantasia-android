@@ -84,6 +84,16 @@ export interface CurrentScene {
    * it covers, and the Scene so far told in a paragraph. Prompts carry it, and the passages after it word for word.
    */
   recorded?: { through: string; paragraph: string };
+  /** Optional one-shot guidance committed from Writers' Room for this open Scene (docs/adr/0027). */
+  guidance?: { entryId: string; text: string };
+}
+
+/** A committed Writers' Room brief on the Path awaiting integration into the Outline (docs/adr/0027). */
+export interface PendingBrief {
+  id: string;
+  summary: string;
+  keepInMind: string[];
+  scene: number;
 }
 
 export interface PendingDirection {
@@ -357,6 +367,8 @@ export interface State {
   truth: TruthState;
   /** Where the whole Story is going (openspec the-outline); null until the Director has written it. */
   outline: Outline | null;
+  /** Path-scoped Writers' Room briefs committed by the player awaiting deep Outline integration (docs/adr/0027). */
+  pendingBriefs: PendingBrief[];
   scene: CurrentScene | null;
   pendingDirection: PendingDirection | null;
 }
