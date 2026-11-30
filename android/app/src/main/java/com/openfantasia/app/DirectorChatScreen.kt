@@ -7,10 +7,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -190,7 +188,7 @@ private val WritersRoomLine = Color(0xFF24202A)
     }
 
     val proposal = view?.proposal
-    if (editingProposal && proposal != null && view != null) {
+    if (editingProposal && proposal != null) {
         ProposalPreviewSheet(
             proposal = proposal,
             sceneOpen = view.sceneOpen,
@@ -242,7 +240,7 @@ private val WritersRoomLine = Color(0xFF24202A)
     var includeThisScene by remember(proposal) { mutableStateOf(sceneOpen && !proposal.thisScene.isNullOrBlank()) }
 
     DaySheet("director-proposal-sheet", dismiss = dismiss, draggable = false) {
-        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text("Apply to Story", style = FantasiaType.sheetTitle, color = FantasiaText)
                 Text(
