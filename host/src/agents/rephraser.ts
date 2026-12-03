@@ -6,6 +6,7 @@ import { nameIndex, namedIn } from "../story/names.js";
 import {
   directorGuidancePart,
   mentionedPart,
+  openingWhoFor,
   presentFor,
   proseStreamFilter,
   REPLY_LENGTH_GUIDE,
@@ -16,7 +17,7 @@ import {
   type ComposerAsk
 } from "./composer.js";
 import { playersPart } from "./deciding.js";
-import { openingOf } from "./scene-state.js";
+import { openingAtOf, openingOf } from "./scene-state.js";
 import { BUDGETS, runAgent } from "./step.js";
 
 const PROMPT = readFileSync(new URL("./REPHRASER.md", import.meta.url), "utf8");
@@ -130,8 +131,10 @@ export function rephraserCall(ask: ComposerAsk, draft: string, again?: { draft: 
 
   const lengthGuide = replyLengthPart(state, ask.scene);
   const guidance = directorGuidancePart(state, ask.scene);
+  const openingAt = openingAtOf(state, ask.choice);
+  const sceneOpening = opening === "day_view" ? { at: openingAt, who: openingWhoFor(ask) } : undefined;
   const extra: (string | null)[] = [
-    opening === "day_view" ? section("now", `It is ${say(state, state.clock)}.`) : null,
+    opening === "day_view" ? section("now", `It is ${say(state, openingAt)}.`) : null,
     sceneDeltaPart(state, ask.scene),
     sceneControlsPart(state, ask.scene),
     guidance,
@@ -155,7 +158,7 @@ export function rephraserCall(ask: ComposerAsk, draft: string, again?: { draft: 
     draftBlock,
     sentBack
   ];
-  const call = asTurns(state, ask.beside, "actor", standing, ask.scene, flatMoment, instructions, { text: moveBody || ask.move, extra, staticStanding });
+  const call = asTurns(state, ask.beside, "actor", standing, ask.scene, flatMoment, instructions, { text: moveBody || ask.move, extra, staticStanding, ...(sceneOpening ? { opening: sceneOpening } : {}) });
   return {
     system: call.system,
     prompt: call.prompt,

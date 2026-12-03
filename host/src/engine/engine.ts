@@ -1560,7 +1560,7 @@ export class Engine {
     const written = this.mac.db.transaction(() => {
       let parent = head;
       const opened = plan.opens
-        ? (parent = this.mac.tree.append(turn.storyId, head.id, { kind: "scene_opened", number: (state.scene?.number ?? 0) + 1, title: plan.opens.title, place: plan.opens.place, at: plan.clock, who: plan.here, prose: null, startsAt: turn.move.id, purpose: plan.opens.purpose, exit: plan.opens.exit }))
+        ? (parent = this.mac.tree.append(turn.storyId, head.id, { kind: "scene_opened", number: (state.scene?.number ?? 0) + 1, title: plan.opens.title, place: plan.opens.place, at: plan.opens.at ?? plan.clock, who: plan.here, prose: null, startsAt: turn.move.id, purpose: plan.opens.purpose, exit: plan.opens.exit }))
         : null;
       const note = this.mac.tree.append(turn.storyId, parent.id, {
         kind: "beat_note", plan: plan.plans, here: plan.here, goes: plan.goes, beats: plan.beats, note: plan.note, call: plan.call, intensity: plan.intensity,

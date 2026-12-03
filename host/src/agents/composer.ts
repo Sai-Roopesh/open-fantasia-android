@@ -3,10 +3,10 @@ import type { Models } from "../models/model-call.js";
 import type { Choice, Entry } from "../story/entries.js";
 import type { ModelChoice, State } from "../story/state.js";
 import { asTurns, momentsPart, recallFacts, say, section, splitMoveNote } from "../context/lens.js";
-import { nameIndex, namedIn } from "../story/names.js";
+import { nameIndex, namedIn, storyName } from "../story/names.js";
 import { minutesOf, parseStoryTime, sayDate, sayTime } from "../time.js";
 import { playersPart } from "./deciding.js";
-import { LONG_SCENE, openingOf, parseComposedAnswer, planFromMeta, recordDue, type ComposerAsk, type ScenePlan } from "./scene-state.js";
+import { LONG_SCENE, openingAtOf, openingOf, parseComposedAnswer, planFromMeta, recordDue, type ComposerAsk, type ScenePlan } from "./scene-state.js";
 import { BUDGETS, runAgent } from "./step.js";
 
 export { LONG_SCENE, parseComposedAnswer, planFromMeta, recordDue, type ComposerAsk, type ScenePlan };
@@ -27,15 +27,39 @@ export const REPLY_VERBOSITY = {
 } as const;
 
 /**
+ * The opening cast of the Scene (excluding the Player Character): for an open Scene, `scene_opened.who`; when opening
+ * from Day View, `choice.who` (normalized to canonical names) if a Day-View choice was made, or people named in a free
+ * opening Move — so Turn 1 and Turn 2 produce byte-identical `<people_now>` prefixes.
+ */
+export function openingWhoFor(ask: ComposerAsk): string[] {
+  const pc = ask.state.playerCharacter;
+  if (openingOf(ask.state) !== "day_view") {
+    const opened = ask.scene.find(entry => entry.payload.kind === "scene_opened");
+    return (opened?.payload.kind === "scene_opened" ? opened.payload.who : ask.state.scene?.here ?? []).filter(name => name !== pc);
+  }
+  const nonPc = Object.values(ask.state.people).filter(person => person.name !== pc);
+  const index = nameIndex(nonPc);
+  if (ask.choice !== null) {
+    return [...new Set(ask.choice.who.map(raw => storyName(index, raw)).filter((name): name is string => name !== null && name !== pc))];
+  }
+  if (!nonPc.length) return [];
+  const { move } = splitMoveNote(ask.move);
+  return namedIn(move || ask.move, index);
+}
+
+/**
  * Who Layer 2 (standing) covers: pinned to Leads + the Scene's opening cast so Turn 0 never mutates mid-Scene when a
  * supporting character walks in or is mentioned — preserving 92%+ KV-cache hits across the entire Scene.
  */
 export function presentFor(ask: ComposerAsk): string[] {
   const opening = openingOf(ask.state);
-  if (opening === "day_view") return [...new Set([...ask.state.leads, ...(ask.choice?.who ?? ask.state.scene?.here ?? [])])];
-  const opened = ask.scene.find(entry => entry.payload.kind === "scene_opened");
-  const initialWho = opened?.payload.kind === "scene_opened" ? opened.payload.who : ask.state.scene?.here ?? [];
-  return [...new Set([...ask.state.leads, ...initialWho])];
+  if (opening === "day_view") {
+    const extra = ask.choice !== null
+      ? openingWhoFor(ask)
+      : [...(ask.state.scene?.here ?? []), ...openingWhoFor(ask)];
+    return [...new Set([...ask.state.leads, ...extra])];
+  }
+  return [...new Set([...ask.state.leads, ...openingWhoFor(ask)])];
 }
 
 /** People currently present (who entered mid-Scene) or named in the Move who are not already in Layer 2's static cast. */
@@ -210,11 +234,13 @@ export function composerCall(ask: ComposerAsk, again?: { draft: string; notes: s
         ].join("\n"))
       ].join("\n"))
     : null;
+  const openingAt = openingAtOf(state, ask.choice);
+  const sceneOpening = opening === "day_view" ? { at: openingAt, who: openingWhoFor(ask) } : undefined;
   const extra: (string | null)[] = [
     dayViewTask,
     sceneThatMatters,
     pendingBriefsGuide,
-    opening === "day_view" ? section("now", `It is ${say(state, state.clock)}.`) : null,
+    opening === "day_view" ? section("now", `It is ${say(state, openingAt)}.`) : null,
     sceneDeltaPart(state, ask.scene),
     sceneControlsPart(state, ask.scene),
     guidance,
@@ -241,7 +267,7 @@ export function composerCall(ask: ComposerAsk, again?: { draft: string; notes: s
     revision,
     sentBack
   ];
-  const call = asTurns(state, ask.beside, "writer", standing, ask.scene, flatMoment, instructions, { text: moveBody || ask.move, extra, staticStanding });
+  const call = asTurns(state, ask.beside, "writer", standing, ask.scene, flatMoment, instructions, { text: moveBody || ask.move, extra, staticStanding, ...(sceneOpening ? { opening: sceneOpening } : {}) });
   const head = ask.path?.at(-1);
   return {
     system: call.system,

@@ -29,6 +29,8 @@ export interface Frame {
   place: string;
   purpose: string;
   exit: string;
+  /** The Story time at which the Scene opened, matching Turn 1's standing `<calendar>` anchor. */
+  at?: string;
 }
 
 export interface ScenePlan {
@@ -51,6 +53,21 @@ export type Opening = "day_view" | "unplanned" | null;
 export function openingOf(state: State): Opening {
   if (!state.scene || state.scene.closed) return "day_view";
   return state.scene.purpose === null ? "unplanned" : null;
+}
+
+/**
+ * The Story time a Scene opens at: for an open Scene its recorded `scene.at`; when opening from Day View, the latest
+ * of `state.clock`, `state.worldAt` (after a gap weave), and `choice.at` so Turn 1 and Turn 2 anchor `<calendar>` and
+ * `<what_is_true>` to the exact same timestamp (preserving Turn 1 → Turn 2 KV-cache).
+ */
+export function openingAtOf(state: State, choice?: Choice | null): string {
+  if (state.scene && !state.scene.closed) return state.scene.at;
+  const candidates = [state.clock, state.worldAt, choice?.at ?? null].filter((time): time is string => Boolean(time));
+  return candidates.reduce((latest, candidate) => {
+    const current = parseStoryTime(latest);
+    const next = parseStoryTime(candidate);
+    return current && next && minutesOf(next) > minutesOf(current) ? candidate : latest;
+  }, state.clock);
 }
 
 /** Whether the open Scene has run past what is carried word for word and needs an incremental Chronicler record. */
@@ -234,9 +251,10 @@ export function planFromMeta(
     else minutes = Math.round(parsed);
   }
   let clock = addMinutes(state.clock, minutes);
-  const choiceAt = ask.choice?.at ? parseStoryTime(ask.choice.at) : null;
-  if (opensScene && choiceAt && now && minutesOf(choiceAt) > minutesOf(parseStoryTime(clock) ?? now)) {
-    clock = ask.choice?.at ?? clock;
+  const openingAt = openingAtOf(state, ask.choice);
+  const openingTime = parseStoryTime(openingAt);
+  if (opensScene && openingTime && now && minutesOf(openingTime) > minutesOf(parseStoryTime(clock) ?? now)) {
+    clock = openingAt;
   }
 
   // 2. Place & opening frame (supports both compact `<scene_state>` `title`/`place` and structured `frame` objects)
@@ -252,7 +270,8 @@ export function planFromMeta(
         title: rawTitle || baseFrame.title,
         place: ask.choice?.place?.trim() || framePlace || rawPlace || baseFrame.place,
         purpose: framePurpose ?? baseFrame.purpose,
-        exit: frameExit ?? baseFrame.exit
+        exit: frameExit ?? baseFrame.exit,
+        at: timeHandled || minutes >= 30 ? clock : openingAt
       }
     : null;
   const plans = opening === "unplanned" && baseFrame

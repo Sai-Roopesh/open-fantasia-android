@@ -453,4 +453,67 @@ describe("one writing generation with shared Directions", () => {
     expect(calls.filter(call => call.provider === "claude")).toHaveLength(1);
     expect(s.view().turn.kind).toBe("idle");
   });
+
+  it("keeps Turn 1 and Turn 2 Layer 1 + Layer 2 prefixes byte-identical across Day-View choice gaps and free Moves for both Actor and Rephraser", async () => {
+    const { setEditsEveryReply, setRephrasesEveryReply } = await import("../../src/models/jobs.js");
+    const { hogwartsWorldStoryFile } = await import("../support/story-files.js");
+    const s = playable(hogwartsWorldStoryFile(), {
+      actor: [
+        { answer: "Hermione sets the ledger down.\n\n<scene_state>{\"minutes\":5}</scene_state>" },
+        { answer: "Draconia is already waiting in the Great Hall.\n\n<scene_state>{\"minutes\":2,\"title\":\"The Morning Errand\",\"place\":\"the Great Hall\",\"entered\":[\"Draconia Malfoy\"]}</scene_state>" },
+        { answer: "She pulls a folded list from her pocket.\n\n<scene_state>{\"minutes\":2}</scene_state>" },
+        { answer: "Hermione looks up from the quiet corner table.\n\n<scene_state>{\"minutes\":3,\"title\":\"Free Opening\",\"place\":\"The library\",\"entered\":[\"Hermione Granger\"]}</scene_state>" },
+        { answer: "She slides the chair out across from her.\n\n<scene_state>{\"minutes\":2}</scene_state>" }
+      ],
+      rephraser: [
+        { answer: "Hermione sets the ledger down on the table." },
+        { answer: "Draconia is already waiting in the Great Hall." },
+        { answer: "She pulls a folded list from her pocket." },
+        { answer: "Hermione looks up from the quiet corner table." },
+        { answer: "She slides the chair out across from her." }
+      ]
+    });
+    setEditsEveryReply(s.mac.home, false);
+    setRephrasesEveryReply(s.mac.home, true);
+
+    // Finish Scene 1 so we land on Day View with a Director Stretch plan (`s1.1` at Saturday 10:00 am with Draconia).
+    await s.play("I nod goodnight.");
+    s.engine.endScene(s.storyId, s.head(), "end-1");
+    await s.engine.ended(s.storyId);
+
+    // Case 1: Day-View Story pick with a future timestamp (triggers world_moved gap) and only Draconia in choice.who.
+    s.engine.choose(s.storyId, { after: s.head(), kind: "story", happening: null, gap: null }, "choose-scene-2");
+    await s.engine.settled(s.storyId);
+    await s.play("I ask what she brought.");
+
+    const assertSharedStandingPrefix = (agent: "actor" | "rephraser") => {
+      const [turn1, turn2] = s.models.requests.filter(request => request.agent === agent).slice(-2);
+      expect(turn2!.system).toBe(turn1!.system);
+      const t1 = turn1!.conversation![0]!.text;
+      const t2 = turn2!.conversation![0]!.text;
+      const sceneMarker = t2.indexOf("\n\n<scene>\n");
+      expect(sceneMarker).toBeGreaterThan(200);
+      const expectedStanding = t2.slice(0, sceneMarker);
+      expect(expectedStanding).toContain("<people_now>");
+      expect(expectedStanding).toContain("Presence: off-screen Lead");
+      if (agent === "actor") expect(expectedStanding).toContain("<calendar>");
+      expect(t1.startsWith(expectedStanding)).toBe(true);
+    };
+
+    assertSharedStandingPrefix("actor");
+    assertSharedStandingPrefix("rephraser");
+    // Turn 1's <now> and <calendar> match the chosen opening time (10:00 am) rather than the pre-gap clock (9:45 pm).
+    const actorTurn1 = s.models.requests.filter(request => request.agent === "actor").at(-2)!;
+    expect(actorTurn1.conversation![0]!.text).toContain("The calendar, as of Saturday 7 September 1991, 10:00 am.");
+    expect(actorTurn1.conversation![0]!.text).toContain("<now>\nIt is Saturday 7 September 1991, 10:00 am.\n</now>");
+
+    // Case 2: Free Day-View Move (choice = null, normal minutes advance) keeps scene_opened.at at openingAt.
+    s.engine.endScene(s.storyId, s.head(), "end-2");
+    await s.engine.ended(s.storyId);
+    await s.play("I go find Hermione in the library.");
+    await s.play("I sit across from her.");
+
+    assertSharedStandingPrefix("actor");
+    assertSharedStandingPrefix("rephraser");
+  });
 });

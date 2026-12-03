@@ -169,19 +169,25 @@ const ENDED = 6;
 /** How many of a recorded Scene's latest exchanges before its record's end are still carried word for word. */
 const LATEST_EXCHANGES = 8;
 
+/** Expected opening anchor for a Day-View Turn 1 so Layer 2 matches Turn 2's post-`scene_opened` prefix byte-for-byte. */
+export interface SceneOpening {
+  at: string;
+  who: string[];
+}
+
 /**
  * The four layers of a prompt for [reader]: [present] are the people in the Scene besides the Player Character, or for
  * the Director and the Weaver the people who matter; [scene] is the Scene's entries up to the moment, told word for word
  * as far as its limit; [moment] is what the job brings to this moment, such as the Move, the Writer's plan or the span
  * to live, in the order it reads them; [instructions] are the job's own, at the top of layer 1.
  */
-export function layers(state: State, beside: Beside, reader: Reader, present: string[], scene: Entry[], moment: (string | null)[], instructions = ""): Layers {
+export function layers(state: State, beside: Beside, reader: Reader, present: string[], scene: Entry[], moment: (string | null)[], instructions = "", opening?: SceneOpening): Layers {
   const here = [...new Set(present)].filter(name => name !== state.playerCharacter);
   return {
     // Story Bible FIRST, job-specific instructions AFTER, so Composer, Chronicler, Director, and Weaver share the
     // exact same cached leading Story Bible prefix across every call on the Story.
     story: join([storyLayer(state, reader), instructions.trim() || null]),
-    standing: join([standingLayer(state, beside, reader, here, scene), reader === "chronicler" ? null : directionsPart(beside),
+    standing: join([standingLayer(state, beside, reader, here, scene, opening), reader === "chronicler" ? null : directionsPart(beside),
       reader === "actor" || reader === "writer" ? voicesPart(state, here) : null]),
     scene: sceneLayer(state, reader, scene),
     moment: momentLayer(state, moment)
@@ -257,9 +263,9 @@ function list(names: string[]): string {
   return names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names.join("");
 }
 
-/** Where things stand is as of the last Scene's end: while a Scene is played, its opening; after it, the clock. */
-function asOf(state: State): string {
-  return state.scene && !state.scene.closed ? state.scene.at : state.clock;
+/** Where things stand is as of the last Scene's end: while a Scene is played, its opening; after it, the opening anchor or clock. */
+function asOf(state: State, opening?: SceneOpening): string {
+  return state.scene && !state.scene.closed ? state.scene.at : (opening?.at ?? state.clock);
 }
 
 /** First sentence (or at most [max] chars) of [text], for compact index lines of off-screen people and places. */
@@ -320,8 +326,8 @@ function storyLayer(state: State, reader: Reader): string {
 }
 
 /** Layer 2, where things stand as of the last Scene's end: what does not hang on who is present first, then what does. */
-function standingLayer(state: State, beside: Beside, reader: Reader, here: string[], scene: Entry[]): string {
-  const at = asOf(state);
+function standingLayer(state: State, beside: Beside, reader: Reader, here: string[], scene: Entry[], opening?: SceneOpening): string {
+  const at = asOf(state, opening);
   const steers = STEERS.has(reader);
   return join([
     storySoFarPart(state),
@@ -331,7 +337,7 @@ function standingLayer(state: State, beside: Beside, reader: Reader, here: strin
     // grounded in played canon without future calendar items (docs/adr/0026).
     reader === "chronicler" || reader === "actor" ? null : calendarOf(state, reader, at),
     wishesPart(beside, reader),
-    livesPart(state, reader, here, scene),
+    livesPart(state, reader, here, scene, opening),
     betweenPart(state, reader, here),
     knowsOf(state, reader, here),
     truthsPart(state, reader, here, at),
@@ -407,14 +413,15 @@ function wishesPart(beside: Beside, reader: Reader): string | null {
 }
 
 /** Who each person is now (openspec the-truth: Who each person is now is kept): what writes them reads it first. */
-function livesPart(state: State, reader: Reader, here: string[], scene: Entry[]): string | null {
+function livesPart(state: State, reader: Reader, here: string[], scene: Entry[], opening?: SceneOpening): string | null {
   const pc = state.playerCharacter;
   const steers = STEERS.has(reader);
   const prose = reader === "actor" || reader === "writer";
   const openingEntry = scene.find(entry => entry.payload.kind === "scene_opened");
-  const openingWho = state.scene && !state.scene.closed
-    ? (openingEntry?.payload.kind === "scene_opened" ? openingEntry.payload.who : state.scene.here)
-    : (state.scene?.met ?? []);
+  const openScene = state.scene && !state.scene.closed ? state.scene : null;
+  const openingWho = openScene
+    ? (openingEntry?.payload.kind === "scene_opened" ? openingEntry.payload.who : openScene.here)
+    : (opening ? opening.who : (state.scene?.met ?? []));
   const inOpening = new Set(openingWho);
   // Static across an open Scene (depends only on completed Scenes + opening cast) so Turn 0 stays 100% KV-cached.
   const appearedOnPath = new Set(
@@ -436,7 +443,7 @@ function livesPart(state: State, reader: Reader, here: string[], scene: Entry[])
     const named = state.truth.names[name];
     const intention = steers ? state.outline?.intentions.find(item => item.who === name) : undefined;
     const known = reader !== "actor" ? state.known[name] : undefined;
-    const offscreenLead = prose && state.scene && !state.scene.closed && !inOpening.has(name) && state.leads.includes(name);
+    const offscreenLead = prose && (openScene !== null || opening !== undefined) && !inOpening.has(name) && state.leads.includes(name);
     return first([
       `${name}${person && person.broughtIn !== null ? ` (new to the Story: ${clause(person.whoTheyAre)})` : ""}${!person && named ? ` (first named in Scene ${named.first}: ${clause(named.what)})` : ""}`,
       ...(offscreenLead ? ["  Presence: off-screen Lead (not in this Scene unless introduced)."] : []),
@@ -724,9 +731,9 @@ export function asTurns(
   scene: Entry[],
   moment: (string | null)[],
   instructions = "",
-  currentMove?: { text: string; extra?: (string | null)[]; staticStanding?: (string | null)[] }
+  currentMove?: { text: string; extra?: (string | null)[]; staticStanding?: (string | null)[]; opening?: SceneOpening }
 ): { system: string; prompt: string; turns: { role: "user" | "assistant"; text: string }[] } {
-  const layered = layers(state, beside, reader, present, scene, moment, instructions);
+  const layered = layers(state, beside, reader, present, scene, moment, instructions, currentMove?.opening);
   const flat = asCall(layered);
   const parts = sceneParts(state, reader, scene);
   if (!parts || state.scene?.closed) {
