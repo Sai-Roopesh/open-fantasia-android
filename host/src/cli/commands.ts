@@ -439,7 +439,7 @@ export function doctor(mac: Mac, out: Out): boolean {
   const stories = (mac.db.prepare("SELECT COUNT(*) AS n FROM stories").get() as { n: number }).n;
   checks.push(["Story store", true, `${join(mac.home, "fantasia.db")}, ${stories} ${stories === 1 ? "Story" : "Stories"}`]);
   const token = readSecret(CLAUDE_TOKEN);
-  checks.push(["Claude token", token !== null, token ? "stored" : "missing: run `fantasia claude-token`"]);
+  checks.push(["Claude", true, token ? "token stored (overrides local Claude Code sign-in)" : "using local Claude Code sign-in (run `fantasia claude-token` only if needed)"]);
   // Not failures: a sign-in the direct path cannot use sends its calls through the provider's own tool (docs/adr/0023).
   for (const [name, read, tool] of [["Codex", () => codexCredentials(), "codex app-server"], ["Antigravity", () => antigravityToken(), "agy"]] as const) {
     try {
